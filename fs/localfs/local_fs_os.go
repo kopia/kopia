@@ -199,6 +199,7 @@ func newEntry(basename string, fi os.FileInfo, prefix string, opts Options) file
 		name:       TrimShallowSuffix(basename),
 		size:       fi.Size(),
 		mtimeNanos: fi.ModTime().UnixNano(),
+		btimeNanos: platformSpecificBirthTime(fi, prefix+basename),
 		mode:       fi.Mode(),
 		owner:      platformSpecificOwnerInfo(fi),
 		device:     platformSpecificDeviceInfo(fi),
