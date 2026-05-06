@@ -22,6 +22,7 @@ import (
 	"github.com/kopia/kopia/repo/maintenance"
 	"github.com/kopia/kopia/repo/splitter"
 	"github.com/kopia/kopia/snapshot/policy"
+	"github.com/kopia/kopia/snapshot/restore"
 )
 
 const syncConnectWaitTime = 5 * time.Second
@@ -54,6 +55,7 @@ func handleRepoStatus(_ context.Context, rc requestContext) (any, *apiError) {
 			Storage:                    dr.BlobReader().ConnectionInfo().Type,
 			ClientOptions:              dr.ClientOptions(),
 			SupportsContentCompression: dr.ContentReader().SupportsContentCompression(),
+			SupportsBirthTimeRestore:   restore.SupportsBirthTimeRestore(),
 		}, nil
 	}
 
@@ -63,8 +65,9 @@ func handleRepoStatus(_ context.Context, rc requestContext) (any, *apiError) {
 	}
 
 	result := &serverapi.StatusResponse{
-		Connected:     true,
-		ClientOptions: rc.rep.ClientOptions(),
+		Connected:                true,
+		ClientOptions:            rc.rep.ClientOptions(),
+		SupportsBirthTimeRestore: restore.SupportsBirthTimeRestore(),
 	}
 
 	if rr, ok := rc.rep.(remoteRepository); ok {

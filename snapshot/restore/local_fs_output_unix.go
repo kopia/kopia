@@ -43,6 +43,9 @@ func chtimes(path string, _, atime, mtime time.Time) error {
 	return os.Chtimes(path, atime, mtime)
 }
 
+// SupportsBirthTimeRestore returns false on Unix-like systems where birth time cannot be set after file creation.
+func SupportsBirthTimeRestore() bool { return false }
+
 // ChtimesExact is exported for testing purposes.
 // On Unix, birth time cannot be set, so this only sets atime and mtime.
 func ChtimesExact(path string, _, atime, mtime time.Time) error {

@@ -40,6 +40,9 @@ func chtimes(path string, btime, atime, mtime time.Time) error {
 	return setFileTimes(path, btime, atime, mtime)
 }
 
+// SupportsBirthTimeRestore returns true on macOS where birth time can be set via setattrlist.
+func SupportsBirthTimeRestore() bool { return true }
+
 // ChtimesExact is exported for testing purposes - sets times exactly as provided.
 func ChtimesExact(path string, btime, atime, mtime time.Time) error {
 	return setFileTimes(path, btime, atime, mtime)
