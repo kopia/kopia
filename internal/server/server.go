@@ -738,7 +738,7 @@ func (s *Server) syncSourcesLocked(ctx context.Context) error {
 			sm := newSourceManager(src, s, s.rep)
 			s.sourceManagers[src] = sm
 
-			sm.start(ctx, s.isLocal(src))
+			sm.start(ctx, isLocalSource(s.rep.ClientOptions(), src))
 		}
 	}
 
@@ -1021,9 +1021,8 @@ func (s *Server) runMaintenanceTask(ctx context.Context, dr repo.DirectRepositor
 	}), "unable to run maintenance")
 }
 
-// +checklocksread:s.serverMutex
-func (s *Server) isLocal(src snapshot.SourceInfo) bool {
-	return s.rep.ClientOptions().Hostname == src.Host && !s.rep.ClientOptions().ReadOnly
+func isLocalSource(o repo.ClientOptions, src snapshot.SourceInfo) bool {
+	return o.Hostname == src.Host && !o.ReadOnly
 }
 
 func (s *Server) getOrCreateSourceManager(ctx context.Context, src snapshot.SourceInfo) *sourceManager {
@@ -1035,7 +1034,7 @@ func (s *Server) getOrCreateSourceManager(ctx context.Context, src snapshot.Sour
 		sm := newSourceManager(src, s, s.rep)
 		s.sourceManagers[src] = sm
 
-		sm.start(ctx, s.isLocal(src))
+		sm.start(ctx, isLocalSource(s.rep.ClientOptions(), src))
 	}
 
 	return s.sourceManagers[src]
@@ -1093,9 +1092,11 @@ func (s *Server) getSchedulerItems(ctx context.Context, now time.Time) []schedul
 		}
 	}
 
+	cOpts := s.rep.ClientOptions()
+
 	// add next snapshot time for all local sources
 	for _, sm := range s.sourceManagers {
-		if !s.isLocal(sm.src) {
+		if !isLocalSource(cOpts, sm.src) {
 			continue
 		}
 
