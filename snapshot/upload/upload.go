@@ -95,6 +95,9 @@ type Uploader struct {
 	// When set to true, do not ignore any files, regardless of policy settings.
 	DisableIgnoreRules bool
 
+	// When set to true, do not create OS-level snapshots, regardless of policy settings.
+	DisableOSSnapshots bool
+
 	// Labels to apply to every checkpoint made for this snapshot.
 	CheckpointLabels map[string]string
 
@@ -106,6 +109,10 @@ type Uploader struct {
 	isCanceled atomic.Bool
 
 	getTicker func(time.Duration) <-chan time.Time
+
+	// for testing only; defaults to platform-specific osSnapshotMode and createOSSnapshot when nil.
+	osSnapshotModeFunc   func(*policy.OSSnapshotPolicy) policy.OSSnapshotMode
+	createOSSnapshotFunc func(context.Context, fs.Directory, *policy.OSSnapshotPolicy) (fs.Directory, func(), error)
 
 	// for testing only, when set will write to a given channel whenever checkpoint completes
 	checkpointFinished chan struct{}
@@ -609,14 +616,14 @@ func (u *Uploader) uploadDirWithCheckpointing(ctx context.Context, rootDir fs.Di
 
 	p := &policyTree.EffectivePolicy().OSSnapshotPolicy
 
-	switch mode := osSnapshotMode(p); mode {
+	switch mode := u.effectiveOSSnapshotMode(p); mode {
 	case policy.OSSnapshotNever:
 	case policy.OSSnapshotAlways, policy.OSSnapshotWhenAvailable:
 		if overrideDir != nil {
 			rootDir = overrideDir
 		}
 
-		switch osSnapshotDir, cleanup, err := createOSSnapshot(ctx, rootDir, p); {
+		switch osSnapshotDir, cleanup, err := u.createOSSnapshot(ctx, rootDir, p); {
 		case err == nil:
 			defer cleanup()
 
@@ -634,6 +641,26 @@ func (u *Uploader) uploadDirWithCheckpointing(ctx context.Context, rootDir fs.Di
 	}
 
 	return uploadDirInternal(ctx, u, rootDir, policyTree, previousDirs, localDirPathOrEmpty, ".", &dmb, &cp)
+}
+
+func (u *Uploader) effectiveOSSnapshotMode(p *policy.OSSnapshotPolicy) policy.OSSnapshotMode {
+	if u.DisableOSSnapshots {
+		return policy.OSSnapshotNever
+	}
+
+	if u.osSnapshotModeFunc != nil {
+		return u.osSnapshotModeFunc(p)
+	}
+
+	return osSnapshotMode(p)
+}
+
+func (u *Uploader) createOSSnapshot(ctx context.Context, rootDir fs.Directory, p *policy.OSSnapshotPolicy) (fs.Directory, func(), error) {
+	if u.createOSSnapshotFunc != nil {
+		return u.createOSSnapshotFunc(ctx, rootDir, p)
+	}
+
+	return createOSSnapshot(ctx, rootDir, p)
 }
 
 type uploadWorkItem struct {
