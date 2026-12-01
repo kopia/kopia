@@ -82,7 +82,7 @@ func (c *commandPolicyImport) run(ctx context.Context, rep repo.RepositoryWriter
 		return slices.Contains(targetLimit, target)
 	}
 
-	importedSources := make([]string, 0, len(policies))
+	importedSources := make([]snapshot.SourceInfo, 0, len(policies))
 
 	for ts, newPolicy := range policies {
 		target, err := snapshot.ParseSourceInfo(ts, rep.ClientOptions().Hostname, rep.ClientOptions().Username)
@@ -93,12 +93,12 @@ func (c *commandPolicyImport) run(ctx context.Context, rep repo.RepositoryWriter
 		if !shouldImportSource(target) {
 			continue
 		}
-		// used for deleteOtherPolicies
-		importedSources = append(importedSources, ts)
 
 		if err := policy.SetPolicy(ctx, rep, target, newPolicy); err != nil {
 			return errors.Wrapf(err, "can't save policy for %v", target)
 		}
+
+		importedSources = append(importedSources, target)
 	}
 
 	if c.deleteOtherPolicies {
@@ -111,14 +111,14 @@ func (c *commandPolicyImport) run(ctx context.Context, rep repo.RepositoryWriter
 	return nil
 }
 
-func deleteOthers(ctx context.Context, rep repo.RepositoryWriter, importedSources []string) error {
+func deleteOthers(ctx context.Context, rep repo.RepositoryWriter, importedSources []snapshot.SourceInfo) error {
 	ps, err := policy.ListPolicies(ctx, rep)
 	if err != nil {
 		return errors.Wrap(err, "failed to list policies")
 	}
 
 	for _, p := range ps {
-		if !slices.Contains(importedSources, p.Target().String()) {
+		if !slices.Contains(importedSources, p.Target()) {
 			if err := policy.RemovePolicy(ctx, rep, p.Target()); err != nil {
 				return errors.Wrapf(err, "can't delete policy for %v", p.Target())
 			}

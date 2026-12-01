@@ -177,6 +177,16 @@ func TestImportPolicy(t *testing.T) {
 	}
 
 	e.RunAndExpectFailure(t, "policy", "import", "--from-file", policyFilePath)
+
+	// Cleanup should retain a newly imported policy keyed by a bare local path.
+	localPath := t.TempDir()
+	specifiedPolicies = map[string]*policy.Policy{localPath: policy2}
+
+	makePolicyFile()
+	e.RunAndExpectSuccess(t, "policy", "import", "--from-file", policyFilePath, "--delete-other-policies")
+
+	localSource := snapshot.SourceInfo{Host: "host", UserName: "user", Path: filepath.Clean(localPath)}
+	assertPoliciesEqual(t, e, map[string]*policy.Policy{localSource.String(): policy2})
 }
 
 func assertPoliciesEqual(t *testing.T, e *testenv.CLITest, expected map[string]*policy.Policy) {
