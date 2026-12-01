@@ -292,13 +292,10 @@ func (s *Server) generateShortTermAuthCookie(username string, now time.Time) (st
 }
 
 func (s *Server) captureRequestContext(w http.ResponseWriter, r *http.Request) requestContext {
-	s.serverMutex.RLock()
-	defer s.serverMutex.RUnlock()
-
 	return requestContext{
 		w:   w,
 		req: r,
-		rep: s.rep,
+		rep: s.Repository(),
 		srv: s,
 	}
 }
