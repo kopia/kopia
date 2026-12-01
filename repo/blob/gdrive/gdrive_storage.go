@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/google"
 	drive "google.golang.org/api/drive/v3"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
@@ -482,57 +480,79 @@ func translateError(err error) error {
 	return nil
 }
 
-func tokenSourceFromCredentialsFile(ctx context.Context, fn string, scopes ...string) (oauth2.TokenSource, error) {
-	data, err := os.ReadFile(fn) //nolint:gosec
+// credentialsType returns the type of the provided Google credentials JSON.
+// Only service account keys and authorized user (OAuth refresh token) credentials are accepted,
+// other credential types are rejected because they can make the client contact arbitrary endpoints.
+func credentialsType(data []byte) (option.CredentialsType, error) {
+	var f struct {
+		Type string `json:"type"`
+	}
+
+	if err := json.Unmarshal(data, &f); err != nil {
+		return "", errors.Wrap(err, "unable to parse credentials JSON")
+	}
+
+	switch t := option.CredentialsType(f.Type); t {
+	case option.ServiceAccount, option.AuthorizedUser:
+		return t, nil
+	default:
+		return "", errors.Errorf("unsupported credentials type %q, expected %q or %q", f.Type, option.ServiceAccount, option.AuthorizedUser)
+	}
+}
+
+func credentialsOption(data []byte) (option.ClientOption, error) {
+	t, err := credentialsType(data)
+	if err != nil {
+		return nil, err
+	}
+
+	return option.WithAuthCredentialsJSON(t, data), nil
+}
+
+func credentialsJSON(opt *Options) ([]byte, error) {
+	if len(opt.ServiceAccountCredentialJSON) > 0 {
+		return opt.ServiceAccountCredentialJSON, nil
+	}
+
+	if opt.ServiceAccountCredentialsFile == "" {
+		return nil, nil
+	}
+
+	data, err := os.ReadFile(opt.ServiceAccountCredentialsFile)
 	if err != nil {
 		return nil, errors.Wrap(err, "error reading credentials file")
 	}
 
-	cfg, err := google.JWTConfigFromJSON(data, scopes...)
-	if err != nil {
-		return nil, errors.Wrap(err, "google.JWTConfigFromJSON")
-	}
-
-	return cfg.TokenSource(ctx), nil
-}
-
-func tokenSourceFromCredentialsJSON(ctx context.Context, data json.RawMessage, scopes ...string) (oauth2.TokenSource, error) {
-	cfg, err := google.JWTConfigFromJSON([]byte(data), scopes...)
-	if err != nil {
-		return nil, errors.Wrap(err, "google.JWTConfigFromJSON")
-	}
-
-	return cfg.TokenSource(ctx), nil
+	return data, nil
 }
 
 // CreateDriveService creates a new Google Drive service, which encapsulates multiple clients
 // used to access different Google Drive functionality.
+// When no credentials are provided, Application Default Credentials are used.
 // Exported for tests only.
 func CreateDriveService(ctx context.Context, opt *Options) (*drive.Service, error) {
-	var err error
-
-	var ts oauth2.TokenSource
-
 	scope := drive.DriveFileScope
 	if opt.ReadOnly {
 		scope = drive.DriveReadonlyScope
 	}
 
-	if sa := opt.ServiceAccountCredentialJSON; len(sa) > 0 {
-		ts, err = tokenSourceFromCredentialsJSON(ctx, sa, scope)
-	} else if sa := opt.ServiceAccountCredentialsFile; sa != "" {
-		ts, err = tokenSourceFromCredentialsFile(ctx, sa, scope)
-	} else {
-		ts, err = google.DefaultTokenSource(ctx, scope)
-	}
+	clientOptions := []option.ClientOption{option.WithScopes(scope)}
 
+	data, err := credentialsJSON(opt)
 	if err != nil {
-		return nil, errors.Wrap(err, "unable to initialize token source")
+		return nil, err
 	}
 
-	hc := oauth2.NewClient(ctx, ts)
+	if data != nil {
+		credOption, err := credentialsOption(data)
+		if err != nil {
+			return nil, errors.Wrap(err, "invalid Google Drive credentials")
+		}
 
-	service, err := drive.NewService(ctx, option.WithHTTPClient(hc))
+		clientOptions = append(clientOptions, credOption)
+	}
+
+	service, err := drive.NewService(ctx, clientOptions...)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to create Drive client")
 	}
