@@ -123,11 +123,11 @@
   },
   "devDependencies": {
     "@electron/notarize": "^3.1.2",
-    "@playwright/test": "^1.65.0",
+    "@playwright/test": "^1.65.1",
     "asar": "^3.2.0",
     "concurrently": "^10.0.7",
     "dotenv": "^18.0.10",
-    "electron": "^45.3.1",
+    "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "playwright": "^1.37.1",
     "playwright-core": "^1.35.1",
