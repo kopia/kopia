@@ -48,6 +48,8 @@ updates:
         - "docker/*"
   - package-ecosystem: npm
     directory: "/app"
+    allow:
+      - dependency-type: "all"
     schedule:
       interval: monthly
     cooldown:
@@ -58,6 +60,7 @@ updates:
       kopia-ui-npm-dependencies:
         patterns:
         - "*"
+    open-pull-requests-limit: 5
   - package-ecosystem: docker
     directory: "/tools/docker/"
     schedule:
