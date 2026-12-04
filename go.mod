@@ -30,7 +30,7 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/klauspost/pgzip v1.3.0
 	github.com/klauspost/reedsolomon v1.14.2
-	github.com/kopia/htmluibuild v0.0.1-0.20261202081910-d10bbff5d55d
+	github.com/kopia/htmluibuild v0.0.1-0.20261204050552-fe70a866cb8f
 	github.com/kylelemons/godebug v1.1.0
 	github.com/mattn/go-colorable v0.1.16
 	github.com/minio/minio-go/v7 v7.4.1
