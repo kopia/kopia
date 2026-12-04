@@ -29,8 +29,8 @@ type Params struct {
 	ListParallelism int `json:"listParallelism"`
 }
 
-// isOwnedByByThisUser determines whether current user is the maintenance owner.
-func (p *Params) isOwnedByByThisUser(rep repo.Repository) bool {
+// isOwnedByThisUser determines whether current user is the maintenance owner.
+func (p *Params) isOwnedByThisUser(rep repo.Repository) bool {
 	return p.Owner == rep.ClientOptions().UsernameAtHost()
 }
 

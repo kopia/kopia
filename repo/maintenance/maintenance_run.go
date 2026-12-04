@@ -163,7 +163,7 @@ func RunExclusive(ctx context.Context, rep repo.DirectRepositoryWriter, mode Mod
 		return errors.Wrap(err, "unable to get maintenance params")
 	}
 
-	if !force && !p.isOwnedByByThisUser(rep) {
+	if !force && !p.isOwnedByThisUser(rep) {
 		return NotOwnedError{p.Owner}
 	}
 

@@ -88,7 +88,7 @@ func TimeToAttemptNextMaintenance(ctx context.Context, rep repo.DirectRepository
 	}
 
 	// if maintenance is not owned by this user, do not run maintenance here.
-	if !mp.isOwnedByByThisUser(rep) {
+	if !mp.isOwnedByThisUser(rep) {
 		return time.Time{}, nil
 	}
 
