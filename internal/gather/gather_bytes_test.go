@@ -229,8 +229,9 @@ func TestGatherBytesReaderAtErrorResponses(t *testing.T) {
 			defer wrt.Close()
 
 			wrt.Append(contentBuf)
-			require.Equalf(t, defaultAllocator.chunkSize, wrt.alloc.chunkSize,
-				"this test expects that the default-allocator will be used, but we are using: %#v", wrt.alloc)
+			a := wrt.allocator()
+			require.Equalf(t, defaultAllocator.chunkSize, a.chunkSize,
+				"this test expects that the default-allocator will be used, but we are using: %#v", a)
 
 			// get the reader out of the WriteBuffer so we can read what was written
 			// (presume all 0s)
@@ -317,8 +318,11 @@ func TestGatherBytesReaderAtVariableInputBufferSizes(t *testing.T) {
 			// write the generated data
 			n, err := preWrt.Write(buf)
 			require.NoErrorf(t, err, "Write() failed, inputBufferSize: %v", tc.inputBufferSize)
-			require.Equalf(t, defaultAllocator.chunkSize, preWrt.alloc.chunkSize,
-				"this test expects that the default-allocator will be used, but we are using: %#v", preWrt.alloc)
+
+			a := preWrt.allocator()
+
+			require.Equalf(t, defaultAllocator.chunkSize, a.chunkSize,
+				"this test expects that the default-allocator will be used, but we are using: %#v", a)
 
 			require.Lenf(t, buf, n, "unexpected size of data written, inputBufferSize: %d", tc.inputBufferSize)
 

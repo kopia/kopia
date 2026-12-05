@@ -15,7 +15,7 @@ func TestGatherWriteBuffer(t *testing.T) {
 	}
 
 	w := NewWriteBuffer()
-	w.alloc = all // +checklocksignore
+	w.setAllocator(all)
 
 	defer w.Close()
 
@@ -93,19 +93,19 @@ func TestGatherWriteBufferAllocatorSelector(t *testing.T) {
 	defer w.Close()
 
 	w.MakeContiguous(1)
-	require.Equal(t, w.alloc, typicalContiguousAllocator)
+	require.Equal(t, w.allocator(), typicalContiguousAllocator)
 
 	w.MakeContiguous(typicalContiguousAllocator.chunkSize)
-	require.Equal(t, w.alloc, typicalContiguousAllocator)
+	require.Equal(t, w.allocator(), typicalContiguousAllocator)
 
 	w.MakeContiguous(typicalContiguousAllocator.chunkSize + 1)
-	require.Equal(t, w.alloc, maxContiguousAllocator)
+	require.Equal(t, w.allocator(), maxContiguousAllocator)
 
 	w.MakeContiguous(maxContiguousAllocator.chunkSize)
-	require.Equal(t, w.alloc, maxContiguousAllocator)
+	require.Equal(t, w.allocator(), maxContiguousAllocator)
 
 	w.MakeContiguous(maxContiguousAllocator.chunkSize + 1)
-	require.Nil(t, w.alloc)
+	require.Nil(t, w.allocator())
 }
 
 func TestGatherWriteBufferMax(t *testing.T) {
@@ -127,4 +127,18 @@ func TestGatherWriteBufferMax(t *testing.T) {
 
 	// 51M requires 4x16MB buffers
 	require.Len(t, b.Bytes().slices, 4)
+}
+
+func (b *WriteBuffer) allocator() *chunkAllocator {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.alloc
+}
+
+func (b *WriteBuffer) setAllocator(a *chunkAllocator) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.alloc = a
 }
