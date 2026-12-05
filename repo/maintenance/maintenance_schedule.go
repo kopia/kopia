@@ -64,10 +64,10 @@ func (s *Schedule) ReportRun(taskType TaskType, info RunInfo) {
 	s.Runs[taskType] = history
 }
 
-func getAES256GCM(rep repo.DirectRepository) (cipher.AEAD, error) {
-	k, err := rep.DeriveKey(maintenanceScheduleKeyPurpose, maintenanceScheduleKeySize)
+func getAES256GCMForPurpose(rep repo.DirectRepository, purpose string) (cipher.AEAD, error) {
+	k, err := rep.DeriveKey(purpose, maintenanceScheduleKeySize)
 	if err != nil {
-		return nil, errors.Wrap(err, "unable to derive key for encrypting maintenance schedule blob")
+		return nil, errors.Wrapf(err, "unable to derive key for %q", purpose)
 	}
 
 	c, err := aes.NewCipher(k)
@@ -134,7 +134,7 @@ func GetSchedule(ctx context.Context, rep repo.DirectRepository) (*Schedule, err
 	}
 
 	// decrypt
-	c, err := getAES256GCM(rep)
+	c, err := getAES256GCMForPurpose(rep, maintenanceScheduleKeyPurpose)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to get cipher")
 	}
@@ -168,7 +168,7 @@ func SetSchedule(ctx context.Context, rep repo.DirectRepositoryWriter, s *Schedu
 	}
 
 	// encrypt with AES-256-GCM and random nonce
-	c, err := getAES256GCM(rep)
+	c, err := getAES256GCMForPurpose(rep, maintenanceScheduleKeyPurpose)
 	if err != nil {
 		return errors.Wrap(err, "unable to get cipher")
 	}
