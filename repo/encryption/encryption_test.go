@@ -89,7 +89,7 @@ func TestRoundTrip(t *testing.T) {
 			b := cipherText2.Bytes().ToByteSlice()
 			b[mathrand.Intn(len(b))] ^= byte(1 + mathrand.Intn(254))
 
-			require.Error(t, e.Decrypt(gather.FromSlice(b), contentID1, &plainText2))
+			require.Error(t, e.Decrypt(gather.FromSlice(b), contentID2, &plainText2))
 		})
 	}
 }
