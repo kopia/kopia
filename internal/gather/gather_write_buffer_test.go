@@ -15,7 +15,7 @@ func TestGatherWriteBuffer(t *testing.T) {
 	}
 
 	w := NewWriteBuffer()
-	w.alloc = all
+	w.setAllocator(all)
 
 	defer w.Close()
 
@@ -26,7 +26,7 @@ func TestGatherWriteBuffer(t *testing.T) {
 		t.Errorf("invaldi bytes %v, want %v", string(got), string(want))
 	}
 
-	if got, want := len(w.inner.Slices), 1; got != want {
+	if got, want := len(w.Bytes().slices), 1; got != want {
 		t.Errorf("invalid number of slices %v, want %v", got, want)
 	}
 
@@ -37,7 +37,7 @@ func TestGatherWriteBuffer(t *testing.T) {
 	}
 
 	// one more slice was allocated
-	if got, want := len(w.inner.Slices), 2; got != want {
+	if got, want := len(w.Bytes().slices), 2; got != want {
 		t.Errorf("invalid number of slices %v, want %v", got, want)
 	}
 
@@ -45,7 +45,7 @@ func TestGatherWriteBuffer(t *testing.T) {
 	w.Append(bytes.Repeat([]byte("x"), all.chunkSize-12))
 
 	// still 2 slices
-	if got, want := len(w.inner.Slices), 2; got != want {
+	if got, want := len(w.Bytes().slices), 2; got != want {
 		t.Errorf("invalid number of slices %v, want %v", got, want)
 	}
 
@@ -53,7 +53,7 @@ func TestGatherWriteBuffer(t *testing.T) {
 	w.Append([]byte("x"))
 
 	// still 3 slices
-	if got, want := len(w.inner.Slices), 3; got != want {
+	if got, want := len(w.Bytes().slices), 3; got != want {
 		t.Errorf("invalid number of slices %v, want %v", got, want)
 	}
 
@@ -72,7 +72,7 @@ func TestGatherDefaultWriteBuffer(t *testing.T) {
 	// one more byte allocates new slice
 	w.Append([]byte("x"))
 
-	if got, want := len(w.inner.Slices), 1; got != want {
+	if got, want := len(w.Bytes().slices), 1; got != want {
 		t.Errorf("invalid number of slices %v, want %v", got, want)
 	}
 }
@@ -93,19 +93,19 @@ func TestGatherWriteBufferAllocatorSelector(t *testing.T) {
 	defer w.Close()
 
 	w.MakeContiguous(1)
-	require.Equal(t, w.alloc, typicalContiguousAllocator)
+	require.Equal(t, w.allocator(), typicalContiguousAllocator)
 
 	w.MakeContiguous(typicalContiguousAllocator.chunkSize)
-	require.Equal(t, w.alloc, typicalContiguousAllocator)
+	require.Equal(t, w.allocator(), typicalContiguousAllocator)
 
 	w.MakeContiguous(typicalContiguousAllocator.chunkSize + 1)
-	require.Equal(t, w.alloc, maxContiguousAllocator)
+	require.Equal(t, w.allocator(), maxContiguousAllocator)
 
 	w.MakeContiguous(maxContiguousAllocator.chunkSize)
-	require.Equal(t, w.alloc, maxContiguousAllocator)
+	require.Equal(t, w.allocator(), maxContiguousAllocator)
 
 	w.MakeContiguous(maxContiguousAllocator.chunkSize + 1)
-	require.Nil(t, w.alloc)
+	require.Nil(t, w.allocator())
 }
 
 func TestGatherWriteBufferMax(t *testing.T) {
@@ -118,7 +118,7 @@ func TestGatherWriteBufferMax(t *testing.T) {
 	}
 
 	// make sure we have 1 contiguous buffer
-	require.Len(t, b.Bytes().Slices, 1)
+	require.Len(t, b.Bytes().slices, 1)
 
 	// write 10Mx5 bytes
 	for range 10000000 {
@@ -126,5 +126,19 @@ func TestGatherWriteBufferMax(t *testing.T) {
 	}
 
 	// 51M requires 4x16MB buffers
-	require.Len(t, b.Bytes().Slices, 4)
+	require.Len(t, b.Bytes().slices, 4)
+}
+
+func (b *WriteBuffer) allocator() *chunkAllocator {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.alloc
+}
+
+func (b *WriteBuffer) setAllocator(a *chunkAllocator) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.alloc = a
 }
