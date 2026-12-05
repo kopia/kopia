@@ -115,6 +115,11 @@ func isStar(token token) bool {
 	return ok
 }
 
+func isDoubleStar(token token) bool {
+	s, ok := token.(tokenStar)
+	return ok && s.doubleStar
+}
+
 func isDirSep(token token) bool {
 	_, ok := token.(tokenDirSep)
 	return ok
