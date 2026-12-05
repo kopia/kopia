@@ -286,6 +286,7 @@ func (c *commandSnapshotMigrate) migrateSingleSourceSnapshot(ctx context.Context
 	}
 
 	uploader.DisableIgnoreRules = !c.applyIgnoreRules
+	uploader.DisableOSSnapshots = true
 
 	newm, err := uploader.Upload(ctx, sourceEntry, policyTree, m.Source, previous...)
 	if err != nil {
