@@ -109,10 +109,9 @@ func (b *WriteBuffer) ToByteSlice() []byte {
 	return b.inner.ToByteSlice()
 }
 
-// Bytes returns inner gather.Bytes.
-// Note: Use with caution, the returned Bytes are not concurrency safe.
-// A goroutine reading from the returned Bytes may or may not observe a
-// concurrent modification in this WriteBuffer.
+// Bytes returns the buffer's current contents without copying.
+// The returned Bytes aliases this buffer and is valid only until the next
+// mutation, Reset, MakeContiguous, or Close. Callers must synchronize access.
 func (b *WriteBuffer) Bytes() Bytes {
 	b.mu.Lock()
 	defer b.mu.Unlock()
