@@ -162,7 +162,7 @@ func TestGatherBytesReadSeeker(t *testing.T) {
 
 	require.Len(t, buf, tmp.Length())
 
-	reader := tmp.inner.Reader()
+	reader := tmp.Bytes().Reader()
 	defer reader.Close() //nolint:errcheck
 
 	// TestReader tests that reading from r returns the expected file content.
@@ -234,7 +234,7 @@ func TestGatherBytesReaderAtErrorResponses(t *testing.T) {
 
 			// get the reader out of the WriteBuffer so we can read what was written
 			// (presume all 0s)
-			reader := wrt.inner.Reader()
+			reader := wrt.Bytes().Reader()
 			defer reader.Close() //nolint:errcheck
 
 			// get the reader as a ReaderAt
@@ -323,7 +323,7 @@ func TestGatherBytesReaderAtVariableInputBufferSizes(t *testing.T) {
 			require.Lenf(t, buf, n, "unexpected size of data written, inputBufferSize: %d", tc.inputBufferSize)
 
 			// get the reader out of the WriteBuffer so we can read what was written
-			preRdr := preWrt.inner.Reader()
+			preRdr := preWrt.Bytes().Reader()
 			_, ok := preRdr.(io.ReaderAt)
 			require.Truef(t, ok, "MUST implement io.ReaderAt, inputBufferSize: %d", tc.inputBufferSize)
 
