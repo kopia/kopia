@@ -246,9 +246,50 @@ storage.objects.setRetention
 
 Kopia supports Google Drive in two ways: natively and through Kopia's [Rclone `repository` option](#rclone). Native Google Drive support is currently only available through Kopia CLI; Kopia GUI users need to use Kopia's [Rclone `repository` option](#rclone).
 
-Below we describe how to setup a `repository` via Kopia CLI using native Google Drive support, and you will need a Google Cloud Storage service account for the process. You do not need a Google Cloud Storage service account if you create a Google Drive `repository` in Kopia through Rclone; to do that, read the [Rclone section of this page](#rclone). 
+Below we describe how to setup a `repository` via Kopia CLI using native Google Drive support, and you will need either your own Google account's OAuth credentials or a Google Cloud service account for the process. You do not need a Google Cloud Storage service account if you create a Google Drive `repository` in Kopia through Rclone; to do that, read the [Rclone section of this page](#rclone). 
 
 > WARNING: Native Google Drive support is experimental.
+
+### Choosing credentials
+
+Kopia can access Google Drive with two kinds of credentials:
+
+* **Your own Google account (OAuth credentials).** Files are stored in your Drive and count against your storage quota. Use this for personal Google accounts, such as `@gmail.com`.
+* **A service account.** Use this only with a folder in a [shared drive](https://support.google.com/a/users/answer/7212025) (Google Workspace). Service accounts have no Drive storage quota of their own, so uploads to a folder in someone's personal "My Drive" fail with `storageQuotaExceeded`.
+
+Both are passed with `--credentials-file`. Kopia detects the type from the `type` field of the JSON file (`authorized_user` or `service_account`).
+
+### Using a personal Google account
+
+Kopia requests the `drive.file` scope, which only allows it to access files and folders created by the same OAuth client. Kopia cannot see the rest of your Drive, but it also cannot use a folder you created in the Drive web UI: the repository folder must be created with the same OAuth client that Kopia uses.
+
+1. [Create a Google Cloud project](https://console.cloud.google.com/projectcreate) and [enable the Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
+
+2. Configure the [OAuth consent screen](https://console.cloud.google.com/auth/overview): user type `External`, add your account as a test user, then publish the app (`In production`). While the app is in `Testing` status, Google expires the refresh token after 7 days. `drive.file` is a non-sensitive scope, so no Google verification is needed for personal use.
+
+3. [Create an OAuth client](https://console.cloud.google.com/auth/clients) of type `Desktop app` and download its JSON file.
+
+4. Use any OAuth tool to sign in with that client and the `https://www.googleapis.com/auth/drive.file` scope, create the repository folder through the Drive API, and save the result as an authorized user credentials file:
+
+   ```json
+   {
+     "type": "authorized_user",
+     "client_id": "<client id>",
+     "client_secret": "<client secret>",
+     "refresh_token": "<refresh token>"
+   }
+   ```
+
+5. Create the repository, optionally embedding the credentials in the Kopia configuration:
+
+   ```shell
+   kopia repository create gdrive \
+           --folder-id <folder id> \
+           --credentials-file=<path-to-authorized-user.json> \
+           --embed-credentials
+   ```
+
+Keep the credentials file private: it grants access to all files Kopia has created in your Drive.
 
 Kopia uses a Google Drive folder that you provide to store all the files in the `repository`. Kopia will only access files in this folder, and using Kopia does not impact your other Google Drive files. It is recommended that you let Kopia manage this folder and do not upload any other content to this folder.
 
@@ -256,7 +297,7 @@ Kopia uses a Google Drive folder that you provide to store all the files in the 
 
 #### Creating a Repository
 
-Here's a high-level rundown of what you will need to do to create a Google Drive `repository`:
+Here's a high-level rundown of what you will need to do to create a Google Drive `repository` with a service account. These steps only work with a folder in a shared drive (Google Workspace); for a personal Google account, see [Using a personal Google account](#using-a-personal-google-account).
 
 1. Create or use an existing Google Drive folder for the repository.
 
