@@ -80,6 +80,9 @@ type Server struct {
 
 	serverMutex sync.RWMutex
 
+	// refreshMutex serializes refreshes. A refresh holds it, and not serverMutex, while reading storage.
+	refreshMutex sync.Mutex
+
 	parallelSnapshotsMutex sync.Mutex
 
 	// +checklocks:parallelSnapshotsMutex
@@ -99,6 +102,13 @@ type Server struct {
 	maint *srvMaintenance
 	// +checklocks:serverMutex
 	sourceManagers map[snapshot.SourceInfo]*sourceManager
+
+	// sourcesChangedDuringRefresh is non-nil while a refresh reads the sources without holding serverMutex.
+	// It holds the sources whose manager an API request created or deleted meanwhile; the refresh leaves
+	// them as they are, because what it read about them may be older than that change.
+	//
+	// +checklocks:serverMutex
+	sourcesChangedDuringRefresh map[snapshot.SourceInfo]bool
 	// +checklocks:serverMutex
 	mounts map[object.ID]mount.Controller
 
@@ -454,25 +464,37 @@ func (s *Server) refreshAsync() {
 
 // Refresh refreshes the state of the server in response to external signal (e.g. SIGHUP).
 func (s *Server) Refresh() {
-	s.serverMutex.Lock()
-	defer s.serverMutex.Unlock()
-
-	if err := s.refreshLocked(s.rootctx); err != nil {
+	if err := s.refresh(s.rootctx); err != nil {
 		userLog(s.rootctx).Warnw("refresh error", "err", err)
 	}
 }
 
-// +checklocks:s.serverMutex
-func (s *Server) refreshLocked(ctx context.Context) error {
-	if s.rep == nil {
+// refresh reloads the repository, the authenticator, the authorizer, the sources and the maintenance
+// schedule. Storage I/O is done without holding serverMutex, so that a stalled storage backend does
+// not block API requests and the scheduler; serverMutex is held only to update the source managers.
+func (s *Server) refresh(ctx context.Context) error {
+	s.refreshMutex.Lock()
+	defer s.refreshMutex.Unlock()
+
+	s.serverMutex.Lock()
+	rep, maint := s.rep, s.maint
+
+	if rep == nil {
+		s.serverMutex.Unlock()
+
 		return nil
 	}
+
+	s.sourcesChangedDuringRefresh = map[snapshot.SourceInfo]bool{}
+	s.serverMutex.Unlock()
+
+	defer s.stopTrackingSourceChanges()
 
 	s.nextRefreshTimeLock.Lock()
 	s.nextRefreshTime = clock.Now().Add(s.options.RefreshInterval)
 	s.nextRefreshTimeLock.Unlock()
 
-	if err := s.rep.Refresh(ctx); err != nil {
+	if err := rep.Refresh(ctx); err != nil {
 		return errors.Wrap(err, "unable to refresh repository")
 	}
 
@@ -488,12 +510,30 @@ func (s *Server) refreshLocked(ctx context.Context) error {
 		}
 	}
 
-	if err := s.syncSourcesLocked(ctx); err != nil {
+	rs, err := readRepositorySources(ctx, rep)
+	if err != nil {
 		return errors.Wrap(err, "unable to sync sources")
 	}
 
-	if s.maint != nil {
-		s.maint.refresh(ctx, false)
+	s.serverMutex.Lock()
+	if s.rep != rep {
+		s.serverMutex.Unlock()
+
+		// The repository was disconnected or replaced while it was being read. SetRepository has
+		// already synchronized the sources of the new repository, if any.
+		userLog(ctx).Debug("repository changed during refresh, discarding refreshed sources")
+
+		return nil
+	}
+
+	existing := s.applySourcesLocked(ctx, rs, s.sourcesChangedDuringRefresh)
+	s.serverMutex.Unlock()
+
+	refreshSourceStatuses(ctx, existing)
+	s.refreshScheduler("sources refreshed")
+
+	if maint != nil {
+		maint.refresh(ctx, false)
 	}
 
 	return nil
@@ -688,52 +728,109 @@ func (s *Server) stopAllSourceManagersLocked(ctx context.Context) {
 	s.sourceManagers = map[snapshot.SourceInfo]*sourceManager{}
 }
 
-// +checklocks:s.serverMutex
-func (s *Server) syncSourcesLocked(ctx context.Context) error {
-	sources := map[snapshot.SourceInfo]bool{}
+// repositorySources is the set of sources and the parallel snapshot limit read from a repository.
+type repositorySources struct {
+	sources              map[snapshot.SourceInfo]bool
+	maxParallelSnapshots int
+}
 
-	if s.rep != nil {
-		snapshotSources, err := snapshot.ListSources(ctx, s.rep)
-		if err != nil {
-			return errors.Wrap(err, "unable to list sources")
-		}
+// readRepositorySources reads the snapshot sources, the policies and the user@host policy of rep.
+// It reads storage and must not be called with serverMutex held, except from SetRepository.
+func readRepositorySources(ctx context.Context, rep repo.Repository) (repositorySources, error) {
+	snapshotSources, err := snapshot.ListSources(ctx, rep)
+	if err != nil {
+		return repositorySources{}, errors.Wrap(err, "unable to list sources")
+	}
 
-		policies, err := policy.ListPolicies(ctx, s.rep)
-		if err != nil {
-			return errors.Wrap(err, "unable to list sources")
-		}
+	policies, err := policy.ListPolicies(ctx, rep)
+	if err != nil {
+		return repositorySources{}, errors.Wrap(err, "unable to list sources")
+	}
 
-		// user@host policy
-		userhostPol, _, _, err := policy.GetEffectivePolicy(ctx, s.rep, snapshot.SourceInfo{
-			UserName: s.rep.ClientOptions().Username,
-			Host:     s.rep.ClientOptions().Hostname,
-		})
-		if err != nil {
-			return errors.Wrap(err, "unable to get user policy")
-		}
+	// user@host policy
+	userhostPol, _, _, err := policy.GetEffectivePolicy(ctx, rep, snapshot.SourceInfo{
+		UserName: rep.ClientOptions().Username,
+		Host:     rep.ClientOptions().Hostname,
+	})
+	if err != nil {
+		return repositorySources{}, errors.Wrap(err, "unable to get user policy")
+	}
 
-		s.setMaxParallelSnapshotsLocked(userhostPol.UploadPolicy.MaxParallelSnapshots.OrDefault(1))
+	rs := repositorySources{
+		sources:              map[snapshot.SourceInfo]bool{},
+		maxParallelSnapshots: userhostPol.UploadPolicy.MaxParallelSnapshots.OrDefault(1),
+	}
 
-		for _, ss := range snapshotSources {
-			sources[ss] = true
-		}
+	for _, ss := range snapshotSources {
+		rs.sources[ss] = true
+	}
 
-		for _, pol := range policies {
-			if pol.Target().Path != "" && pol.Target().Host != "" && pol.Target().UserName != "" {
-				sources[pol.Target()] = true
-			}
+	for _, pol := range policies {
+		if pol.Target().Path != "" && pol.Target().Host != "" && pol.Target().UserName != "" {
+			rs.sources[pol.Target()] = true
 		}
 	}
+
+	return rs, nil
+}
+
+// refreshSourceStatuses refreshes the status of the given source managers. It reads storage,
+// so it is called without holding serverMutex, except from SetRepository.
+func refreshSourceStatuses(ctx context.Context, managers []*sourceManager) {
+	for _, sm := range managers {
+		sm.refreshStatus(ctx)
+	}
+}
+
+// +checklocks:s.serverMutex
+func (s *Server) syncSourcesLocked(ctx context.Context) error {
+	rs := repositorySources{sources: map[snapshot.SourceInfo]bool{}}
+
+	if s.rep != nil {
+		var err error
+
+		rs, err = readRepositorySources(ctx, s.rep)
+		if err != nil {
+			return err
+		}
+	}
+
+	refreshSourceStatuses(ctx, s.applySourcesLocked(ctx, rs, nil))
+	s.refreshScheduler("sources refreshed")
+
+	return nil
+}
+
+// applySourcesLocked starts source managers for new sources and stops the ones for sources that
+// no longer exist. It does not read storage. It leaves the sources in skip as they are. It returns
+// the managers of sources that already had one, whose status the caller must refresh.
+//
+// +checklocks:s.serverMutex
+func (s *Server) applySourcesLocked(ctx context.Context, rs repositorySources, skip map[snapshot.SourceInfo]bool) []*sourceManager {
+	if rs.maxParallelSnapshots > 0 {
+		s.setMaxParallelSnapshotsLocked(rs.maxParallelSnapshots)
+	}
+
+	var existing []*sourceManager
 
 	// copy existing sources to a map, from which we will remove sources that are found
 	// in the repository
 	oldSourceManagers := maps.Clone(s.sourceManagers)
 
-	for src := range sources {
+	for src := range skip {
+		delete(oldSourceManagers, src)
+	}
+
+	for src := range rs.sources {
+		if skip[src] {
+			continue
+		}
+
 		if sm, ok := oldSourceManagers[src]; ok {
 			// pre-existing source, already has a manager
 			delete(oldSourceManagers, src)
-			sm.refreshStatus(ctx)
+
+			existing = append(existing, sm)
 		} else {
 			sm := newSourceManager(src, s, s.rep)
 			s.sourceManagers[src] = sm
@@ -753,9 +850,7 @@ func (s *Server) syncSourcesLocked(ctx context.Context) error {
 		delete(s.sourceManagers, src)
 	}
 
-	s.refreshScheduler("sources refreshed")
-
-	return nil
+	return existing
 }
 
 func (s *Server) isKnownUIRoute(path string) bool {
@@ -1031,6 +1126,8 @@ func (s *Server) getOrCreateSourceManager(ctx context.Context, src snapshot.Sour
 	defer s.serverMutex.Unlock()
 
 	if s.sourceManagers[src] == nil {
+		s.markSourceChangedLocked(src)
+
 		userLog(ctx).Debugf("creating source manager for %v", src)
 		sm := newSourceManager(src, s, s.rep)
 		s.sourceManagers[src] = sm
@@ -1041,10 +1138,29 @@ func (s *Server) getOrCreateSourceManager(ctx context.Context, src snapshot.Sour
 	return s.sourceManagers[src]
 }
 
+// stopTrackingSourceChanges ends what refresh started by setting sourcesChangedDuringRefresh.
+func (s *Server) stopTrackingSourceChanges() {
+	s.serverMutex.Lock()
+	defer s.serverMutex.Unlock()
+
+	s.sourcesChangedDuringRefresh = nil
+}
+
+// markSourceChangedLocked records that an API request created or deleted the manager of src, so that a
+// refresh that is reading the sources does not undo it.
+//
+// +checklocks:s.serverMutex
+func (s *Server) markSourceChangedLocked(src snapshot.SourceInfo) {
+	if s.sourcesChangedDuringRefresh != nil {
+		s.sourcesChangedDuringRefresh[src] = true
+	}
+}
+
 func (s *Server) deleteSourceManager(ctx context.Context, src snapshot.SourceInfo) bool {
 	s.serverMutex.Lock()
 	sm := s.sourceManagers[src]
 	delete(s.sourceManagers, src)
+	s.markSourceChangedLocked(src)
 	s.serverMutex.Unlock()
 
 	if sm == nil {
