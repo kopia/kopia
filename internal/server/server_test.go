@@ -76,8 +76,6 @@ func TestServer(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 }
 
-// gatherMetricValue returns the value of the counter or gauge series with the given name
-// whose labels include wantLabels, or 0 if there is no such series.
 func gatherMetricValue(t *testing.T, name string, wantLabels map[string]string) float64 {
 	t.Helper()
 

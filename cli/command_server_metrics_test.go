@@ -21,7 +21,6 @@ func TestServerMetrics_NoAuth(t *testing.T) {
 
 	sp := startServerForMetrics(t, env)
 
-	// the HTML UI is enabled by default and its catch-all route must not shadow /metrics.
 	code, body := getMetrics(t, sp.BaseURL, "", "")
 	require.Equal(t, http.StatusOK, code)
 	require.Contains(t, body, "kopia_server_parallel_snapshots")

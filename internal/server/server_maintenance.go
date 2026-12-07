@@ -88,7 +88,6 @@ func (s *srvMaintenance) setLastRunResult(err error) {
 	s.lastRunFailed = err != nil
 }
 
-// maintenanceMetrics is a point-in-time copy of the maintenance manager state exported as metrics.
 type maintenanceMetrics struct {
 	nextMaintenanceTime time.Time
 	lastRunEndTime      time.Time

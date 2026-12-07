@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/snapshot"
 )
 
@@ -22,14 +23,10 @@ const (
 	outcomeFailed     = "failed"
 	outcomeCanceled   = "canceled"
 
-	// snapshotDurationBucketCount buckets between 1 second and 1 day.
 	snapshotDurationBucketCount = 12
 	secondsPerDay               = 86400
 )
 
-// knownSourceStates lists the states a source manager can be in, so that
-// kopia_server_source_state exports a stable set of series per source.
-//
 //nolint:gochecknoglobals
 var knownSourceStates = []string{
 	"UNKNOWN",
@@ -43,14 +40,11 @@ var knownSourceStates = []string{
 	"STOPPED",
 }
 
-// Event metrics are process-wide so that multiple Server instances in the same
-// process (for example in tests) share them without registration conflicts.
-//
 //nolint:gochecknoglobals
 var (
 	snapshotRunsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "kopia_server_snapshot_runs_total",
-		Help: "Number of snapshot runs performed by the server, by outcome.",
+		Help: "Number of snapshot runs performed by the server, by outcome (success, incomplete, failed or canceled).",
 	}, []string{"outcome"})
 
 	snapshotDurationSeconds = promauto.NewHistogramVec(prometheus.HistogramOpts{
@@ -117,7 +111,7 @@ var (
 		"End time of the most recent snapshot attempt made by this server for the source.",
 		sourceLabels, nil)
 	descSourceLastAttemptSuccess = prometheus.NewDesc("kopia_server_source_last_attempt_success",
-		"Whether the most recent snapshot attempt made by this server for the source succeeded.",
+		"Whether the most recent snapshot attempt made by this server for the source did not fail. Canceled snapshots do not count as failures.",
 		sourceLabels, nil)
 
 	descParallelSnapshots = prometheus.NewDesc("kopia_server_parallel_snapshots",
@@ -133,13 +127,26 @@ var (
 		"Whether the most recent maintenance run made by this server succeeded.", nil, nil)
 )
 
-func runOutcome(err error, incompleteReason string) string {
+func errorOutcome(err error) string {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return outcomeCanceled
 	case err != nil:
 		return outcomeFailed
-	case incompleteReason != "":
+	default:
+		return outcomeSuccess
+	}
+}
+
+func snapshotRunOutcome(err error, result *notifydata.ManifestWithError) string {
+	if err != nil {
+		return errorOutcome(err)
+	}
+
+	switch result.StatusCode() {
+	case notifydata.StatusCodeFatal:
+		return outcomeFailed
+	case notifydata.StatusCodeIncomplete:
 		return outcomeIncomplete
 	default:
 		return outcomeSuccess
@@ -152,21 +159,16 @@ func recordSnapshotRun(dur time.Duration, outcome string) {
 }
 
 func recordMaintenanceRun(dur time.Duration, err error) {
-	outcome := runOutcome(err, "")
+	outcome := errorOutcome(err)
 
 	maintenanceRunsTotal.WithLabelValues(outcome).Inc()
 	maintenanceDurationSeconds.WithLabelValues(outcome).Observe(dur.Seconds())
 }
 
-// serverCollector exports the current state of the server's source managers
-// and maintenance manager, read at scrape time.
 type serverCollector struct {
 	s *Server
 }
 
-// MetricsCollector returns a Prometheus collector that exports the state of
-// snapshot sources, parallel uploads and maintenance managed by the server.
-// The caller is responsible for registering it.
 func (s *Server) MetricsCollector() prometheus.Collector {
 	return serverCollector{s}
 }
@@ -246,8 +248,6 @@ func collectSourceMetrics(ch chan<- prometheus.Metric, src snapshot.SourceInfo, 
 		gauge(descSourceLastSnapshotStart, timestampSeconds(ls.StartTime.ToTime()))
 		gauge(descSourceLastSnapshotEnd, timestampSeconds(ls.EndTime.ToTime()))
 
-		// the root directory summary covers the whole tree, unlike manifest stats
-		// which only count entries processed by the upload that created it.
 		if ls.RootEntry != nil && ls.RootEntry.DirSummary != nil {
 			ds := ls.RootEntry.DirSummary
 
@@ -291,9 +291,6 @@ func boolToFloat(b bool) float64 {
 	return 0
 }
 
-// MetricsHandler returns the HTTP handler serving Prometheus metrics from the
-// default gatherer. When requireAuth is true, requests must authenticate as the
-// server control user.
 func (s *Server) MetricsHandler(requireAuth bool) http.Handler {
 	h := promhttp.Handler()
 
@@ -311,9 +308,6 @@ func (s *Server) MetricsHandler(requireAuth bool) http.Handler {
 	})
 }
 
-// InstrumentHTTP adds middleware to the router that records request counts and
-// durations, labeled by the matched route template to keep cardinality bounded.
-// The metrics endpoint itself is not recorded.
 func InstrumentHTTP(m *mux.Router) {
 	m.Use(instrumentHTTPMiddleware)
 }

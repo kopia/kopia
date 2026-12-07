@@ -46,8 +46,6 @@ var (
 	}, []string{"type"})
 )
 
-// requestTypeName returns a fixed metric label for the request type, so that
-// label cardinality stays bounded regardless of client input.
 func requestTypeName(req *grpcapi.SessionRequest) string {
 	switch req.GetRequest().(type) {
 	case *grpcapi.SessionRequest_InitializeSession:

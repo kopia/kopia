@@ -986,9 +986,9 @@ func RetryInitRepository(initialize InitRepositoryFunc) InitRepositoryFunc {
 	}
 }
 
-func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error {
+func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) (string, error) {
 	if !s.beginUpload(ctx, src) {
-		return nil
+		return "", nil
 	}
 
 	var result notifydata.ManifestWithError
@@ -1011,9 +1011,10 @@ func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, i
 		result.Error = err.Error()
 	}
 
-	recordSnapshotRun(timer.Elapsed(), runOutcome(err, result.Manifest.IncompleteReason))
+	outcome := snapshotRunOutcome(err, &result)
+	recordSnapshotRun(timer.Elapsed(), outcome)
 
-	return err
+	return outcome, err
 }
 
 func (s *Server) runMaintenanceTask(ctx context.Context, dr repo.DirectRepository) error {

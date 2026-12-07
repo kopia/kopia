@@ -26,7 +26,7 @@ const (
 )
 
 type sourceManagerServerInterface interface {
-	runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error
+	runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) (string, error)
 	refreshScheduler(reason string)
 }
 
@@ -103,15 +103,14 @@ func (s *sourceManager) Status() *serverapi.SourceStatus {
 	return st
 }
 
-func (s *sourceManager) setLastAttemptResult(err error) {
+func (s *sourceManager) setLastAttemptResult(succeeded bool) {
 	s.sourceMutex.Lock()
 	defer s.sourceMutex.Unlock()
 
 	s.lastAttemptEndTime = clock.Now()
-	s.lastAttemptFailed = err != nil
+	s.lastAttemptFailed = !succeeded
 }
 
-// sourceMetrics is a point-in-time copy of the source manager state exported as metrics.
 type sourceMetrics struct {
 	state                string
 	paused               bool
@@ -236,8 +235,10 @@ func (s *sourceManager) runLocal(ctx context.Context) {
 
 			userLog(ctx).Debugw("snapshotting", "source", s.src)
 
-			err := s.server.runSnapshotTask(ctx, s.src, s.snapshotInternal)
-			s.setLastAttemptResult(err)
+			outcome, err := s.server.runSnapshotTask(ctx, s.src, s.snapshotInternal)
+			if outcome != "" {
+				s.setLastAttemptResult(outcome != outcomeFailed)
+			}
 
 			if err != nil {
 				userLog(ctx).Errorf("snapshot error: %v", err)

@@ -18,6 +18,7 @@ import (
 	"github.com/kopia/kopia/internal/auth"
 	"github.com/kopia/kopia/internal/passwordpersist"
 	"github.com/kopia/kopia/internal/testlogging"
+	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/snapshot"
 )
 
@@ -46,24 +47,41 @@ func newMetricsTestServer(t *testing.T) *Server {
 	return s
 }
 
-func TestRunOutcome(t *testing.T) {
+func TestSnapshotRunOutcome(t *testing.T) {
+	withSummary := func(ds *fs.DirectorySummary) *notifydata.ManifestWithError {
+		return &notifydata.ManifestWithError{
+			Manifest: snapshot.Manifest{
+				RootEntry: &snapshot.DirEntry{Type: snapshot.EntryTypeDirectory, DirSummary: ds},
+			},
+		}
+	}
+
 	cases := []struct {
-		name             string
-		err              error
-		incompleteReason string
-		want             string
+		name   string
+		err    error
+		result *notifydata.ManifestWithError
+		want   string
 	}{
-		{"success", nil, "", outcomeSuccess},
-		{"incomplete", nil, "canceled", outcomeIncomplete},
-		{"failed", errors.New("boom"), "", outcomeFailed},
-		{"canceled", errors.Wrap(context.Canceled, "wrapped"), "", outcomeCanceled},
+		{"success", nil, withSummary(&fs.DirectorySummary{}), outcomeSuccess},
+		{"no root entry", nil, &notifydata.ManifestWithError{}, outcomeSuccess},
+		{"ignored file errors", nil, withSummary(&fs.DirectorySummary{IgnoredErrorCount: 3}), outcomeSuccess},
+		{"fatal file errors", nil, withSummary(&fs.DirectorySummary{FatalErrorCount: 1}), outcomeFailed},
+		{"incomplete", nil, &notifydata.ManifestWithError{Manifest: snapshot.Manifest{IncompleteReason: "canceled"}}, outcomeIncomplete},
+		{"error", errors.New("boom"), &notifydata.ManifestWithError{Error: "boom"}, outcomeFailed},
+		{"canceled", errors.Wrap(context.Canceled, "wrapped"), &notifydata.ManifestWithError{Error: "canceled"}, outcomeCanceled},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, runOutcome(tc.err, tc.incompleteReason))
+			require.Equal(t, tc.want, snapshotRunOutcome(tc.err, tc.result))
 		})
 	}
+}
+
+func TestErrorOutcome(t *testing.T) {
+	require.Equal(t, outcomeSuccess, errorOutcome(nil))
+	require.Equal(t, outcomeFailed, errorOutcome(errors.New("boom")))
+	require.Equal(t, outcomeCanceled, errorOutcome(errors.Wrap(context.Canceled, "wrapped")))
 }
 
 func TestRecordSnapshotRun(t *testing.T) {
@@ -118,7 +136,7 @@ func TestMetricsCollector(t *testing.T) {
 
 	labels := `host="host1",path="/data",user="user1"`
 	expected := `
-# HELP kopia_server_source_last_attempt_success Whether the most recent snapshot attempt made by this server for the source succeeded.
+# HELP kopia_server_source_last_attempt_success Whether the most recent snapshot attempt made by this server for the source did not fail. Canceled snapshots do not count as failures.
 # TYPE kopia_server_source_last_attempt_success gauge
 kopia_server_source_last_attempt_success{` + labels + `} 0
 # HELP kopia_server_source_last_complete_snapshot_end_timestamp_seconds End time of the most recent complete snapshot of the source.
@@ -152,10 +170,8 @@ kopia_server_parallel_snapshots 0
 		"kopia_server_parallel_snapshots",
 	))
 
-	// one series per known state, only the current one set.
 	require.Equal(t, len(knownSourceStates), promtestutil.CollectAndCount(s.MetricsCollector(), "kopia_server_source_state"))
 
-	// maintenance metrics are not exported without a maintenance manager.
 	require.Equal(t, 0, promtestutil.CollectAndCount(s.MetricsCollector(), "kopia_server_maintenance_next_timestamp_seconds"))
 }
 
@@ -238,7 +254,6 @@ func TestInstrumentHTTP(t *testing.T) {
 		require.Equal(t, http.StatusTeapot, rec.Code)
 	}
 
-	// all requests are recorded under the route template, not the raw path.
 	require.InDelta(t, before+3, promtestutil.ToFloat64(counter), 0)
 
 	m.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, metricsPath, http.NoBody))

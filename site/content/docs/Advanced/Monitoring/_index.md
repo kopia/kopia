@@ -47,13 +47,13 @@ These metrics have `host`, `user` and `path` labels identifying the snapshot sou
 | `kopia_server_source_last_snapshot_files` | number of files in the most recent snapshot |
 | `kopia_server_source_last_snapshot_errors{kind}` | number of `fatal` and `ignored` errors in the most recent snapshot |
 | `kopia_server_source_last_attempt_timestamp_seconds` | end time of the most recent snapshot attempt made by this server |
-| `kopia_server_source_last_attempt_success` | 1 if the most recent snapshot attempt made by this server succeeded |
+| `kopia_server_source_last_attempt_success` | 0 if the most recent snapshot attempt made by this server failed (an error, or files that could not be read), 1 otherwise. A canceled snapshot does not count as a failure; use `kopia_server_source_last_complete_snapshot_end_timestamp_seconds` to detect sources that never complete |
 
 The server only takes snapshots of sources that belong to its own host and user. Sources of other clients appear with state `REMOTE`, and their snapshot metrics are only updated when the server refreshes, which happens every `--refresh-interval` (4 hours by default).
 
 | Metric | Description |
 |---|---|
-| `kopia_server_snapshot_runs_total{outcome}` | snapshot runs, by outcome: `success`, `incomplete`, `failed` or `canceled` |
+| `kopia_server_snapshot_runs_total{outcome}` | snapshot runs, by outcome: `success`, `incomplete`, `failed` or `canceled`. A snapshot that could not read some files counts as `failed`, the same as for `kopia snapshot create` and snapshot notifications, unless the errors are ignored by the error handling policy |
 | `kopia_server_snapshot_duration_seconds{outcome}` | histogram of snapshot run durations |
 | `kopia_server_parallel_snapshots` | snapshots currently being uploaded |
 | `kopia_server_max_parallel_snapshots` | maximum number of parallel snapshot uploads |

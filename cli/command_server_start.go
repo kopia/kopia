@@ -223,7 +223,6 @@ func (c *commandServerStart) run(ctx context.Context) (reterr error) {
 
 	collector := srv.MetricsCollector()
 	if err := prometheus.Register(collector); err != nil {
-		// not fatal: another server in the same process may already export these metrics.
 		log(ctx).Warnf("unable to register server metrics: %v", err)
 	} else {
 		defer prometheus.Unregister(collector)
@@ -283,8 +282,6 @@ func (c *commandServerStart) run(ctx context.Context) (reterr error) {
 
 	m := mux.NewRouter()
 
-	// mux matches routes in registration order, so /metrics must be registered
-	// before the HTML UI catch-all route.
 	m.Handle("/metrics", srv.MetricsHandler(c.metricsRequireAuth))
 
 	c.setupHandlers(srv, m)
