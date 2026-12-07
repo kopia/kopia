@@ -266,10 +266,6 @@ func (c *observabilityFlags) maybeStartTraceExporter(ctx context.Context) error 
 	return nil
 }
 
-// newTraceResource returns the OpenTelemetry resource describing this process.
-// Service name and version default to "kopia" and the build version, and can be
-// overridden with the standard OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES
-// environment variables.
 func newTraceResource(ctx context.Context) (*resource.Resource, error) {
 	r, err := resource.New(ctx,
 		resource.WithSchemaURL(semconv.SchemaURL),
@@ -277,9 +273,13 @@ func newTraceResource(ctx context.Context) (*resource.Resource, error) {
 			semconv.ServiceNameKey.String("kopia"),
 			semconv.ServiceVersionKey.String(repo.BuildVersion),
 		),
-		// detectors are merged in order, so environment values take precedence
 		resource.WithFromEnv(),
 	)
+	if errors.Is(err, resource.ErrPartialResource) {
+		log(ctx).Warnf("ignoring invalid OTLP resource attributes: %v", err)
+		return r, nil
+	}
+
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to create OTLP trace resource")
 	}

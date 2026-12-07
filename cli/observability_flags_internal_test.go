@@ -39,6 +39,24 @@ func Test_newTraceResource(t *testing.T) {
 				"deployment.environment": "prod",
 			},
 		},
+		{
+			name:               "OTEL_SERVICE_NAME takes precedence over OTEL_RESOURCE_ATTRIBUTES",
+			serviceName:        "from-env",
+			resourceAttributes: "service.name=from-attrs",
+			want: map[string]string{
+				"service.name":    "from-env",
+				"service.version": repo.BuildVersion,
+			},
+		},
+		{
+			name:               "invalid OTEL_RESOURCE_ATTRIBUTES entries are ignored",
+			resourceAttributes: "invalid,deployment.environment=prod",
+			want: map[string]string{
+				"service.name":           "kopia",
+				"service.version":        repo.BuildVersion,
+				"deployment.environment": "prod",
+			},
+		},
 	}
 
 	for _, tc := range cases {
