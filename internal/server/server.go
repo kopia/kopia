@@ -28,6 +28,7 @@ import (
 	"github.com/kopia/kopia/internal/reposerver"
 	"github.com/kopia/kopia/internal/scheduler"
 	"github.com/kopia/kopia/internal/serverapi"
+	"github.com/kopia/kopia/internal/timetrack"
 	"github.com/kopia/kopia/internal/uitask"
 	"github.com/kopia/kopia/notification"
 	"github.com/kopia/kopia/notification/notifydata"
@@ -996,6 +997,8 @@ func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, i
 
 	defer s.endUpload(ctx, src, &result)
 
+	timer := timetrack.StartTimer()
+
 	err := errors.Wrap(s.taskmgr.Run(
 		ctx,
 		"Snapshot",
@@ -1007,6 +1010,8 @@ func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, i
 	if err != nil {
 		result.Error = err.Error()
 	}
+
+	recordSnapshotRun(timer.Elapsed(), runOutcome(err, result.Manifest.IncompleteReason))
 
 	return err
 }

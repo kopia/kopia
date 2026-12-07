@@ -16,6 +16,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/pkg/errors"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	htpasswd "github.com/tg123/go-htpasswd"
 
@@ -76,6 +77,8 @@ type commandServerStart struct {
 
 	logServerRequests bool
 
+	metricsRequireAuth bool
+
 	serverStartAllowDangerousUnauthenticatedNetwork bool
 
 	disableCSRFTokenChecks bool // disable CSRF token checks - used for development/debugging only
@@ -132,6 +135,8 @@ func (c *commandServerStart) setup(svc advancedAppServices, parent commandParent
 	cmd.Flag("disable-csrf-token-checks", "Disable CSRF token").Hidden().BoolVar(&c.disableCSRFTokenChecks)
 
 	cmd.Flag("shutdown-grace-period", "Grace period for shutting down the server").Default("5s").DurationVar(&c.shutdownGracePeriod)
+
+	cmd.Flag("metrics-require-auth", "Require server control credentials to access /metrics. Server metrics include host names, user names and source paths.").Envar(svc.EnvName("KOPIA_SERVER_METRICS_REQUIRE_AUTH")).BoolVar(&c.metricsRequireAuth)
 
 	cmd.Flag("kopiaui-notifications", "Enable notifications to be printed to stdout for KopiaUI").BoolVar(&c.kopiauiNotifications)
 
@@ -216,6 +221,14 @@ func (c *commandServerStart) run(ctx context.Context) (reterr error) {
 		return errors.Wrap(err, "unable to initialize server")
 	}
 
+	collector := srv.MetricsCollector()
+	if err := prometheus.Register(collector); err != nil {
+		// not fatal: another server in the same process may already export these metrics.
+		log(ctx).Warnf("unable to register server metrics: %v", err)
+	} else {
+		defer prometheus.Unregister(collector)
+	}
+
 	if err = c.initRepositoryPossiblyAsync(ctx, srv); err != nil {
 		return errors.Wrap(err, "unable to initialize repository")
 	}
@@ -270,11 +283,12 @@ func (c *commandServerStart) run(ctx context.Context) (reterr error) {
 
 	m := mux.NewRouter()
 
-	c.setupHandlers(srv, m)
+	// mux matches routes in registration order, so /metrics must be registered
+	// before the HTML UI catch-all route.
+	m.Handle("/metrics", srv.MetricsHandler(c.metricsRequireAuth))
 
-	// init prometheus after adding interceptors that require credentials, so that this
-	// handler can be called without auth
-	initPrometheus(m)
+	c.setupHandlers(srv, m)
+	server.InstrumentHTTP(m)
 
 	var handler http.Handler = m
 

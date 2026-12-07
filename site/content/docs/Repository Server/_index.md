@@ -255,6 +255,10 @@ or simply:
 $ killall -SIGHUP kopia
 ```
 
+## Monitoring
+
+The server exposes Prometheus metrics at `/metrics`, including the snapshot status of each source, maintenance runs and repository client sessions. Metrics include host names, user names and source paths; use `--metrics-require-auth` to require server control credentials for `/metrics`. See [Monitoring](../advanced/monitoring/) for the list of metrics and example alerts.
+
 ## Kopia behind a reverse proxy
 
 Kopia server can be run behind a reverse proxy. Here a working example for nginx.
