@@ -472,3 +472,67 @@ func mustGetCapacityNotAVolume(ctx context.Context, t *testing.T, rep repo.Repos
 	_, err := rep.GetCapacity(ctx)
 	require.ErrorIs(t, err, blob.ErrNotAVolume, "expected 'not a volume' error")
 }
+
+// A client of the repository server must upload a content again when the server reports it as deleted,
+// as a direct writer does. Otherwise a snapshot taken after snapshot GC marked the content deleted
+// references a content that maintenance later drops. See https://github.com/kopia/kopia/issues/5786.
+func TestServer_WriteContentMarkedDeleted(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	apiServerInfo := servertesting.StartServer(t, env, true)
+
+	// above the size (50 kB) from which the client asks the server whether it already has the content.
+	data := make([]byte, 100_000)
+	for i := range data {
+		data[i] = byte(i % 251)
+	}
+
+	writeThroughServer := func() object.ID {
+		t.Helper()
+
+		// a new connection each time, so that the client knows nothing about the first write.
+		rep, err := servertesting.ConnectAndOpenAPIServer(t, ctx, apiServerInfo, repo.ClientOptions{
+			Username: servertesting.TestUsername,
+			Hostname: servertesting.TestHostname,
+		}, content.CachingOptions{
+			CacheDirectory:        testutil.TempDirectory(t),
+			ContentCacheSizeBytes: maxCacheSizeBytes,
+		}, servertesting.TestPassword, &repo.Options{})
+		require.NoError(t, err)
+
+		defer rep.Close(ctx)
+
+		var oid object.ID
+
+		require.NoError(t, repo.WriteSession(ctx, rep, repo.WriteSessionOptions{}, func(ctx context.Context, w repo.RepositoryWriter) error {
+			oid = mustWriteObject(ctx, t, w, data)
+			return nil
+		}))
+
+		return oid
+	}
+
+	oid := writeThroughServer()
+
+	cid, _, ok := oid.ContentID()
+	require.True(t, ok)
+
+	// mark the content deleted, as snapshot GC does when no snapshot references it.
+	cm := env.RepositoryWriter.ContentManager()
+	require.NoError(t, env.RepositoryWriter.Refresh(ctx))
+	require.NoError(t, cm.DeleteContent(ctx, cid))
+	require.NoError(t, env.RepositoryWriter.Flush(ctx))
+	require.NoError(t, env.Repository.Refresh(ctx))
+
+	info, err := cm.ContentInfo(ctx, cid)
+	require.NoError(t, err)
+	require.True(t, info.Deleted)
+
+	// the same data, written again through the server, must undelete the content.
+	require.Equal(t, oid, writeThroughServer())
+
+	require.NoError(t, env.RepositoryWriter.Refresh(ctx))
+
+	info, err = cm.ContentInfo(ctx, cid)
+	require.NoError(t, err)
+	require.False(t, info.Deleted, "the content written through the server is still marked deleted")
+}
