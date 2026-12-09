@@ -19,11 +19,16 @@ updates:
       # create large PR upgrading multiple infrastructure dependencies in one shot,
       # only include upstream dependencies that are stable and have somewhat
       # regular releases which would be otherwise hard to manually manage.
+      chromedp-dependencies:
+        patterns:
+        - "github.com/chromedp/*"
       common-golang-dependencies:
         patterns:
         - "cloud.google.com/*"
         - "github.com/aws/aws-sdk-go/*"
         - "github.com/Azure/azure-sdk-for-go/sdk/*"
+        - "github.com/googleapis/*"
+        - "github.com/klauspost/*"
         - "github.com/minio/minio-go/*"
         - "golang.org/x/*"
         - "google.golang.org/*"
