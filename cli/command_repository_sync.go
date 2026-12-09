@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -124,16 +125,21 @@ func (c *commandRepositorySyncTo) runSyncWithStorage(ctx context.Context, src bl
 		dstmd, exists := dstMetadata[srcmd.BlobID]
 		delete(dstMetadata, srcmd.BlobID)
 
-		switch {
-		case !exists:
+		shouldCopy := !exists
+
+		if exists && c.repositorySyncUpdate {
+			newer, err := isSourceBlobNewer(ctx, src, dst, srcmd, dstmd)
+			if err != nil {
+				return err
+			}
+
+			shouldCopy = newer
+		}
+
+		if shouldCopy {
 			blobsToCopy = append(blobsToCopy, srcmd)
 			totalCopyBytes += srcmd.Length
-		// SFTP and some filesystems only keep whole seconds, so a blob copied with
-		// --times would otherwise always look older than its source.
-		case srcmd.Timestamp.Truncate(time.Second).After(dstmd.Timestamp) && c.repositorySyncUpdate:
-			blobsToCopy = append(blobsToCopy, srcmd)
-			totalCopyBytes += srcmd.Length
-		default:
+		} else {
 			inSyncBlobs++
 			inSyncBytes += srcmd.Length
 		}
@@ -196,6 +202,43 @@ func (c *commandRepositorySyncTo) listDestinationBlobs(ctx context.Context, dst 
 	c.finishSyncProcess()
 
 	return dstMetadata, nil
+}
+
+// isSourceBlobNewer reports whether the source blob was written after its destination copy.
+func isSourceBlobNewer(ctx context.Context, src blob.Reader, dst blob.Storage, srcmd, dstmd blob.Metadata) (bool, error) {
+	switch {
+	case !srcmd.Timestamp.After(dstmd.Timestamp):
+		return false, nil
+
+	// SFTP and some filesystems only keep whole seconds, so a blob copied with
+	// --times would otherwise always look older than its source.
+	case srcmd.Timestamp.Truncate(time.Second).After(dstmd.Timestamp):
+		return true, nil
+
+	// Apart from kopia.* blobs, blobs are written once and never change.
+	case !strings.HasPrefix(string(srcmd.BlobID), "kopia."):
+		return false, nil
+
+	default:
+		return blobContentsDiffer(ctx, src, dst, srcmd.BlobID)
+	}
+}
+
+func blobContentsDiffer(ctx context.Context, src blob.Reader, dst blob.Storage, id blob.ID) (bool, error) {
+	var srcData, dstData gather.WriteBuffer
+
+	defer srcData.Close()
+	defer dstData.Close()
+
+	if err := src.GetBlob(ctx, id, 0, -1, &srcData); err != nil {
+		return false, errors.Wrapf(err, "error reading blob '%v' from source", id)
+	}
+
+	if err := dst.GetBlob(ctx, id, 0, -1, &dstData); err != nil {
+		return false, errors.Wrapf(err, "error reading blob '%v' from destination", id)
+	}
+
+	return !bytes.Equal(srcData.ToByteSlice(), dstData.ToByteSlice()), nil
 }
 
 func (c *commandRepositorySyncTo) beginSyncProgress() {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/testutil"
 	"github.com/kopia/kopia/tests/clitestutil"
 	"github.com/kopia/kopia/tests/testenv"
@@ -99,6 +100,39 @@ func TestRepositorySyncIgnoresSubsecondTimes(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
+}
+
+func TestRepositorySyncCopiesSameSecondFormatChange(t *testing.T) {
+	t.Parallel()
+
+	runner := testenv.NewInProcRunner(t)
+	e := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, runner)
+
+	defer e.RunAndExpectSuccess(t, "repo", "disconnect")
+
+	e.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", e.RepoDir)
+
+	dir2 := testutil.TempDirectory(t)
+	e.RunAndExpectSuccess(t, "repo", "sync-to", "filesystem", "--path", dir2, "--times")
+	e.RunAndExpectSuccess(t, "repo", "set-parameters", "--max-pack-size-mb", "21")
+
+	srcFile := filepath.Join(e.RepoDir, "kopia.repository.f")
+	dstFile := filepath.Join(dir2, "kopia.repository.f")
+
+	// the format blob changes later within the same second as its destination copy
+	sec := clock.Now().Truncate(time.Second)
+	require.NoError(t, os.Chtimes(dstFile, sec.Add(200*time.Millisecond), sec.Add(200*time.Millisecond)))
+	require.NoError(t, os.Chtimes(srcFile, sec.Add(800*time.Millisecond), sec.Add(800*time.Millisecond)))
+
+	e.RunAndExpectSuccess(t, "repo", "sync-to", "filesystem", "--path", dir2, "--times")
+
+	want, err := os.ReadFile(srcFile)
+	require.NoError(t, err)
+
+	got, err := os.ReadFile(dstFile)
+	require.NoError(t, err)
+
+	require.Equal(t, want, got)
 }
 
 func truncateModTimes(t *testing.T, dir string) {
