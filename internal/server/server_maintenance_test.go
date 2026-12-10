@@ -76,7 +76,9 @@ func TestServerMaintenance(t *testing.T) {
 	ts := &testServer{log: t.Logf}
 
 	mm := maybeStartMaintenanceManager(ctx, env.RepositoryWriter, ts, time.Minute)
+	mm.mu.Lock()
 	require.Equal(t, time.Time{}, mm.nextMaintenanceNoEarlierThan)
+	mm.mu.Unlock()
 
 	defer mm.stop(ctx)
 
