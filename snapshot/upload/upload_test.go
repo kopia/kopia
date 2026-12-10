@@ -910,6 +910,128 @@ func TestUploadWithCheckpointing(t *testing.T) {
 	}
 }
 
+// newCheckpointTestUploader returns an uploader whose checkpoint ticker is controlled by the test.
+func newCheckpointTestUploader(t *testing.T) (*Uploader, chan time.Time, context.Context) {
+	t.Helper()
+
+	ctx := testlogging.Context(t)
+	th := newUploadTestHarness(ctx, t)
+
+	t.Cleanup(th.cleanup)
+
+	u := NewUploader(th.repo)
+	fakeTicker := make(chan time.Time)
+
+	u.getTicker = func(time.Duration) <-chan time.Time {
+		return fakeTicker
+	}
+
+	return u, fakeTicker, ctx
+}
+
+// cancelInBackground calls cancel in a goroutine and returns a channel that is closed when it returns.
+func cancelInBackground(cancel func()) <-chan struct{} {
+	canceled := make(chan struct{})
+
+	go func() {
+		defer close(canceled)
+
+		cancel()
+	}()
+
+	return canceled
+}
+
+// Regression test for https://github.com/kopia/kopia/issues/4628: a checkpoint that is still
+// running when the upload finishes must complete before the cancellation function returns,
+// otherwise its manifest can be saved after the final snapshot and is never cleaned up.
+func TestPeriodicCheckpointCancelWaitsForCheckpointInProgress(t *testing.T) {
+	t.Parallel()
+
+	u, fakeTicker, ctx := newCheckpointTestUploader(t)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	var cp checkpointRegistry
+
+	cp.addCheckpointCallback("root", func() (*snapshot.DirEntry, error) {
+		close(started)
+		<-release
+
+		return nil, nil
+	})
+
+	cancel := u.periodicallyCheckpoint(ctx, &cp, &snapshot.Manifest{})
+
+	fakeTicker <- clock.Now()
+
+	<-started
+
+	canceled := cancelInBackground(cancel)
+
+	select {
+	case <-canceled:
+		t.Fatal("cancel returned while a checkpoint was in progress")
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	close(release)
+
+	select {
+	case <-canceled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancel did not return after the checkpoint finished")
+	}
+}
+
+// The test hook must not block cancellation when the test stops reading it.
+func TestPeriodicCheckpointCancelDoesNotBlockOnUnreadTestHook(t *testing.T) {
+	t.Parallel()
+
+	u, fakeTicker, ctx := newCheckpointTestUploader(t)
+
+	// nobody reads checkpointFinished, so the checkpointer blocks after the checkpoint.
+	u.checkpointFinished = make(chan struct{})
+
+	var cp checkpointRegistry
+
+	cancel := u.periodicallyCheckpoint(ctx, &cp, &snapshot.Manifest{})
+
+	fakeTicker <- clock.Now()
+
+	select {
+	case <-cancelInBackground(cancel):
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancel did not return")
+	}
+}
+
+// A failed checkpoint cancels the upload and stops the checkpointer, cancellation must not hang.
+func TestPeriodicCheckpointErrorCancelsUpload(t *testing.T) {
+	t.Parallel()
+
+	u, fakeTicker, ctx := newCheckpointTestUploader(t)
+
+	var cp checkpointRegistry
+
+	cp.addCheckpointCallback("root", func() (*snapshot.DirEntry, error) {
+		return nil, errors.New("checkpoint failed")
+	})
+
+	cancel := u.periodicallyCheckpoint(ctx, &cp, &snapshot.Manifest{})
+
+	fakeTicker <- clock.Now()
+
+	require.Eventually(t, u.IsCanceled, 10*time.Second, 10*time.Millisecond, "upload not canceled after a checkpoint error")
+
+	select {
+	case <-cancelInBackground(cancel):
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancel did not return")
+	}
+}
+
 func TestParallelUploadUploadsBlobsInParallel(t *testing.T) {
 	t.Parallel()
 
