@@ -1819,3 +1819,134 @@ func verifyLogDetails(t *testing.T, desc string, wantDetailKeys []string, keysAn
 	sort.Strings(wantDetailKeys)
 	require.Equal(t, wantDetailKeys, gotDetailKeys, "invalid details for "+desc)
 }
+
+func TestUploadDisableOSSnapshots(t *testing.T) {
+	t.Parallel()
+
+	errNotLocalFS := errors.New("not a local filesystem")
+
+	cases := []struct {
+		name                  string
+		mode                  policy.OSSnapshotMode
+		disableOSSnapshots    bool
+		osSnapshotOverrideDir bool
+		wantErr               error
+		wantCreateCalls       int
+		wantCleanupCalls      int
+		wantOverrideFile      bool
+	}{
+		{
+			name:               "always_enabled_fails_non_local",
+			mode:               policy.OSSnapshotAlways,
+			disableOSSnapshots: false,
+			wantErr:            errNotLocalFS,
+			wantCreateCalls:    1,
+		},
+		{
+			name:               "always_disabled_skips_os_snapshot",
+			mode:               policy.OSSnapshotAlways,
+			disableOSSnapshots: true,
+			wantCreateCalls:    0,
+		},
+		{
+			name:               "when_available_enabled_falls_back",
+			mode:               policy.OSSnapshotWhenAvailable,
+			disableOSSnapshots: false,
+			wantCreateCalls:    1,
+		},
+		{
+			name:               "when_available_disabled_skips_os_snapshot",
+			mode:               policy.OSSnapshotWhenAvailable,
+			disableOSSnapshots: true,
+			wantCreateCalls:    0,
+		},
+		{
+			name:                  "always_enabled_uses_os_snapshot_root_and_cleanup",
+			mode:                  policy.OSSnapshotAlways,
+			disableOSSnapshots:    false,
+			osSnapshotOverrideDir: true,
+			wantCreateCalls:       1,
+			wantCleanupCalls:      1,
+			wantOverrideFile:      true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := testlogging.Context(t)
+			th := newUploadTestHarness(ctx, t)
+
+			t.Cleanup(th.cleanup)
+
+			pol := *policy.DefaultPolicy
+			pol.OSSnapshotPolicy.VolumeShadowCopy.Enable = policy.NewOSSnapshotMode(tc.mode)
+
+			require.NoError(t, policy.SetPolicy(ctx, th.repo, policy.GlobalPolicySourceInfo, &pol))
+
+			sourceInfo := snapshot.SourceInfo{
+				Host:     "some-host",
+				UserName: "some-user",
+				Path:     "/some/path",
+			}
+
+			policyTree, err := policy.TreeForSource(ctx, th.repo, sourceInfo)
+			require.NoError(t, err)
+
+			var (
+				createCalls  int
+				cleanupCalls int
+			)
+
+			u := NewUploader(th.repo)
+			u.DisableOSSnapshots = tc.disableOSSnapshots
+			u.osSnapshotModeFunc = func(p *policy.OSSnapshotPolicy) policy.OSSnapshotMode {
+				return p.VolumeShadowCopy.Enable.OrDefault(policy.OSSnapshotNever)
+			}
+			u.createOSSnapshotFunc = func(_ context.Context, root fs.Directory, _ *policy.OSSnapshotPolicy) (fs.Directory, func(), error) {
+				createCalls++
+
+				if tc.osSnapshotOverrideDir {
+					overrideDir := mockfs.NewDirectory()
+					overrideDir.AddFile("from-os-snapshot.txt", []byte("shadow-copy"), defaultPermissions)
+
+					return overrideDir, func() { cleanupCalls++ }, nil
+				}
+
+				if root.LocalFilesystemPath() == "" {
+					return nil, nil, errNotLocalFS
+				}
+
+				return root, func() { cleanupCalls++ }, nil
+			}
+
+			man, err := u.Upload(ctx, th.sourceDir, policyTree, sourceInfo)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				require.Equal(t, tc.wantCreateCalls, createCalls)
+				require.Equal(t, tc.wantCleanupCalls, cleanupCalls)
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.NotNil(t, man)
+			require.Equal(t, tc.wantCreateCalls, createCalls)
+			require.Equal(t, tc.wantCleanupCalls, cleanupCalls)
+
+			rootEntry, err := snapshotfs.SnapshotRoot(th.repo, man)
+			require.NoError(t, err)
+
+			rootDir, ok := rootEntry.(fs.Directory)
+			require.True(t, ok)
+
+			_, childErr := rootDir.Child(ctx, "from-os-snapshot.txt")
+			if tc.wantOverrideFile {
+				require.NoError(t, childErr)
+			} else {
+				require.ErrorIs(t, childErr, fs.ErrEntryNotFound)
+			}
+		})
+	}
+}
