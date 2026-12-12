@@ -268,6 +268,14 @@ func New(ctx context.Context, opt *Options, isCreate bool) (blob.Storage, error)
 		clientOptions = append(clientOptions, option.WithAuthCredentialsFile(option.ServiceAccount, fn))
 	}
 
+	if opt.Endpoint != "" {
+		clientOptions = append(clientOptions, option.WithEndpoint(opt.Endpoint))
+	}
+
+	if opt.UniverseDomain != "" {
+		clientOptions = append(clientOptions, option.WithUniverseDomain(opt.UniverseDomain))
+	}
+
 	cli, err := gcsclient.NewClient(ctx, clientOptions...)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to create GCS client")

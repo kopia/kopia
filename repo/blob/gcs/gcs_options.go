@@ -15,6 +15,12 @@ type Options struct {
 	// Prefix specifies additional string to prepend to all objects.
 	Prefix string `json:"prefix,omitempty"`
 
+	// Endpoint specifies a custom GCS API endpoint URL or host (optional).
+	Endpoint string `json:"endpoint,omitempty"`
+
+	// UniverseDomain specifies a custom GCP universe domain (optional, defaults to "googleapis.com").
+	UniverseDomain string `json:"universeDomain,omitempty"`
+
 	// ServiceAccountCredentialsFile specifies the name of the file with GCS credentials.
 	ServiceAccountCredentialsFile string `json:"credentialsFile,omitempty"`
 
