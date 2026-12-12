@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/repo/blob"
@@ -36,7 +36,7 @@ type ReconnectableStorageOptions struct {
 func NewReconnectableStorage(tb testing.TB, st blob.Storage) blob.Storage {
 	tb.Helper()
 
-	st2 := reconnectableStorage{st, &ReconnectableStorageOptions{UUID: uuid.NewString()}}
+	st2 := reconnectableStorage{st, &ReconnectableStorageOptions{UUID: uuid.New().String()}}
 
 	reconnectableStorageByUUID.Store(st2.opt.UUID, st2)
 	tb.Cleanup(func() {

@@ -2,8 +2,8 @@ package upload
 
 import (
 	"sync"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/snapshot"

@@ -16,9 +16,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
+	"uuid"
 
 	"github.com/foomo/htpasswd"
-	"github.com/google/uuid"
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/internal/osexec"

@@ -5,8 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"github.com/kopia/kopia/fs"
 	"github.com/kopia/kopia/fs/localfs"
@@ -46,7 +45,7 @@ func benchmarkReadDirWithCount(b *testing.B, fileCount int) {
 	td := b.TempDir()
 
 	for range fileCount {
-		os.WriteFile(filepath.Join(td, uuid.NewString()), []byte{1, 2, 3, 4}, 0o644)
+		os.WriteFile(filepath.Join(td, uuid.New().String()), []byte{1, 2, 3, 4}, 0o644)
 	}
 
 	ctx := context.Background()

@@ -14,9 +14,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/pkg/errors"
 	"google.golang.org/grpc"
@@ -844,7 +844,7 @@ func (s *Server) ServeStaticFiles(m *mux.Router, fs http.FileSystem) {
 				// already in a session, likely a new tab was opened
 				sessionID = cookie.Value
 			} else {
-				sessionID = uuid.NewString()
+				sessionID = uuid.New().String()
 
 				http.SetCookie(w, newCookie(r.TLS != nil, kopiaSessionCookie, sessionID, time.Time{}))
 			}

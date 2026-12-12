@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/internal/blobtesting"
@@ -71,7 +71,7 @@ func TestB2Storage(t *testing.T) {
 		BucketName: bucket,
 		KeyID:      keyID,
 		Key:        key,
-		Prefix:     uuid.NewString(),
+		Prefix:     uuid.New().String(),
 	}
 
 	ctx := testlogging.Context(t)
