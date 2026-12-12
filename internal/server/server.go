@@ -453,6 +453,8 @@ func (s *Server) refreshAsync() {
 }
 
 // Refresh refreshes the state of the server in response to external signal (e.g. SIGHUP).
+//
+// +checklocksexclude:s.serverMutex
 func (s *Server) Refresh() {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
@@ -584,6 +586,7 @@ func (s *Server) endUpload(ctx context.Context, src snapshot.SourceInfo, mwe *no
 	s.parallelSnapshotsChanged.Signal()
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) sendSnapshotReport(st notifydata.MultiSnapshotStatus) {
 	s.serverMutex.Lock()
 	rep := s.rep
@@ -618,6 +621,8 @@ func (s *Server) notificationTemplateOptions() notifytemplate.Options {
 
 // SetRepository sets the repository (nil is allowed and indicates server that is not
 // connected to the repository).
+//
+// +checklocksexclude:s.serverMutex
 func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
@@ -1025,6 +1030,7 @@ func isLocalSource(o repo.ClientOptions, src snapshot.SourceInfo) bool {
 	return o.Hostname == src.Host && !o.ReadOnly
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) getOrCreateSourceManager(ctx context.Context, src snapshot.SourceInfo) *sourceManager {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
@@ -1040,6 +1046,7 @@ func (s *Server) getOrCreateSourceManager(ctx context.Context, src snapshot.Sour
 	return s.sourceManagers[src]
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) deleteSourceManager(ctx context.Context, src snapshot.SourceInfo) bool {
 	s.serverMutex.Lock()
 	sm := s.sourceManagers[src]
@@ -1056,6 +1063,7 @@ func (s *Server) deleteSourceManager(ctx context.Context, src snapshot.SourceInf
 	return true
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) snapshotAllSourceManagers() map[snapshot.SourceInfo]*sourceManager {
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
@@ -1063,6 +1071,7 @@ func (s *Server) snapshotAllSourceManagers() map[snapshot.SourceInfo]*sourceMana
 	return maps.Clone(s.sourceManagers)
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) getSchedulerItems(ctx context.Context, now time.Time) []scheduler.Item {
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
@@ -1173,6 +1182,8 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 }
 
 // Repository returns the repository the server is currently connected to, or nil.
+//
+// +checklocksexclude:s.serverMutex
 func (s *Server) Repository() repo.Repository {
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
