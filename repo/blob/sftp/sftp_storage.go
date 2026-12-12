@@ -132,9 +132,11 @@ func (s *sftpImpl) GetBlobFromPath(ctx context.Context, dirPath, fullPath string
 
 		defer r.Close() //nolint:errcheck
 
+		// A failed connection may already have written data before this retry.
+		output.Reset()
+
 		if length < 0 {
 			// read entire blob
-			output.Reset()
 
 			//nolint:wrapcheck
 			return iocopy.JustCopy(output, r)
