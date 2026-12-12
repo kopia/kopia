@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/pkg/errors"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/internal/apiclient"
@@ -58,10 +59,56 @@ func TestServer(t *testing.T) {
 
 	require.NoError(t, err)
 
-	defer rep.Close(ctx)
+	writesBefore := gatherMetricValue(t, "kopia_server_grpc_requests_total", map[string]string{"type": "write_content", "outcome": "success"})
+	notFoundBefore := gatherMetricValue(t, "kopia_server_grpc_requests_total", map[string]string{"type": "get_manifest", "outcome": "error"})
 
 	remoteRepositoryTest(ctx, t, rep)
 	remoteRepositoryNotificationTest(t, ctx, rep, env.RepositoryWriter)
+
+	require.Greater(t, gatherMetricValue(t, "kopia_server_grpc_requests_total", map[string]string{"type": "write_content", "outcome": "success"}), writesBefore)
+	require.Greater(t, gatherMetricValue(t, "kopia_server_grpc_requests_total", map[string]string{"type": "get_manifest", "outcome": "error"}), notFoundBefore)
+	require.GreaterOrEqual(t, gatherMetricValue(t, "kopia_server_grpc_active_sessions", nil), 1.0)
+
+	require.NoError(t, rep.Close(ctx))
+
+	require.Eventually(t, func() bool {
+		return gatherMetricValue(t, "kopia_server_grpc_inflight_requests", nil) == 0
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func gatherMetricValue(t *testing.T, name string, wantLabels map[string]string) float64 {
+	t.Helper()
+
+	mfs, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+
+	for _, mf := range mfs {
+		if mf.GetName() != name {
+			continue
+		}
+
+		for _, m := range mf.GetMetric() {
+			matched := 0
+
+			for _, lp := range m.GetLabel() {
+				if v, ok := wantLabels[lp.GetName()]; ok && v == lp.GetValue() {
+					matched++
+				}
+			}
+
+			if matched != len(wantLabels) {
+				continue
+			}
+
+			if c := m.GetCounter(); c != nil {
+				return c.GetValue()
+			}
+
+			return m.GetGauge().GetValue()
+		}
+	}
+
+	return 0
 }
 
 func TestGRPCServer_AuthenticationError(t *testing.T) {

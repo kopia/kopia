@@ -28,6 +28,7 @@ import (
 	"github.com/kopia/kopia/internal/reposerver"
 	"github.com/kopia/kopia/internal/scheduler"
 	"github.com/kopia/kopia/internal/serverapi"
+	"github.com/kopia/kopia/internal/timetrack"
 	"github.com/kopia/kopia/internal/uitask"
 	"github.com/kopia/kopia/notification"
 	"github.com/kopia/kopia/notification/notifydata"
@@ -985,9 +986,9 @@ func RetryInitRepository(initialize InitRepositoryFunc) InitRepositoryFunc {
 	}
 }
 
-func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error {
+func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) (string, error) {
 	if !s.beginUpload(ctx, src) {
-		return nil
+		return "", nil
 	}
 
 	var result notifydata.ManifestWithError
@@ -995,6 +996,8 @@ func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, i
 	result.Manifest.Source = src
 
 	defer s.endUpload(ctx, src, &result)
+
+	timer := timetrack.StartTimer()
 
 	err := errors.Wrap(s.taskmgr.Run(
 		ctx,
@@ -1008,7 +1011,10 @@ func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, i
 		result.Error = err.Error()
 	}
 
-	return err
+	outcome := snapshotRunOutcome(err, &result)
+	recordSnapshotRun(timer.Elapsed(), outcome)
+
+	return outcome, err
 }
 
 func (s *Server) runMaintenanceTask(ctx context.Context, dr repo.DirectRepository) error {
