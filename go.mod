@@ -15,7 +15,6 @@ require (
 	github.com/chromedp/cdproto v0.161.0
 	github.com/chromedp/chromedp v0.24.3
 	github.com/coreos/go-systemd/v22 v22.8.0
-	github.com/dustinkirkland/golang-petname v0.0.0-20260215035315-f0c533e9ce9b
 	github.com/edsrzf/mmap-go v1.2.0
 	github.com/fatih/color v1.19.0
 	github.com/foomo/htpasswd v0.0.0-20200116085101-e3a90e78da9c
