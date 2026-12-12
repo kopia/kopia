@@ -89,15 +89,16 @@ func randomName(opt DirectoryTreeOptions) string {
 	maxNameLength := intOrDefault(opt.MaxNameLength, 15)
 	minNameLength := intOrDefault(opt.MinNameLength, 3)
 
-	s := ""
 	l := rand.Intn(maxNameLength-minNameLength+1) + minNameLength
+
+	var s string
 
 	// check if we should skip unicode filename testing
 	// skipped during race detection, on ARM, and by default to keep logs cleaner
 	if testutil.ShouldSkipUnicodeFilenames() {
-		s += generateHexString(l)
+		s = generateHexString(l)
 	} else {
-		s += randomUnicodeName(l)
+		s = randomUnicodeName(l)
 	}
 
 	return fmt.Sprintf("%v.%v", s, globalRandomNameCounter.Add(1))
