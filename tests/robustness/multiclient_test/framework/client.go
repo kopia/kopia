@@ -5,8 +5,9 @@ package framework
 import (
 	"context"
 
-	petname "github.com/dustinkirkland/golang-petname"
 	"github.com/google/uuid"
+
+	"github.com/kopia/kopia/tests/robustness/petname"
 )
 
 const nameLen int = 2

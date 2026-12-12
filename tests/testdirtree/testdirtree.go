@@ -23,7 +23,7 @@ import (
 	"github.com/kopia/kopia/internal/testutil"
 )
 
-var globalRandomNameCounter = new(int32)
+var globalRandomNameCounter atomic.Uint32
 
 func intOrDefault(a, b int) int {
 	if a > 0 {
@@ -89,18 +89,19 @@ func randomName(opt DirectoryTreeOptions) string {
 	maxNameLength := intOrDefault(opt.MaxNameLength, 15)
 	minNameLength := intOrDefault(opt.MinNameLength, 3)
 
-	s := ""
 	l := rand.Intn(maxNameLength-minNameLength+1) + minNameLength
+
+	var s string
 
 	// check if we should skip unicode filename testing
 	// skipped during race detection, on ARM, and by default to keep logs cleaner
 	if testutil.ShouldSkipUnicodeFilenames() {
-		s += generateHexString(l)
+		s = generateHexString(l)
 	} else {
-		s += randomUnicodeName(l)
+		s = randomUnicodeName(l)
 	}
 
-	return fmt.Sprintf("%v.%v", s, atomic.AddInt32(globalRandomNameCounter, 1))
+	return fmt.Sprintf("%v.%v", s, globalRandomNameCounter.Add(1))
 }
 
 // DirectoryTreeOptions lists options for CreateDirectoryTree.

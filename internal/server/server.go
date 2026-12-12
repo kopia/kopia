@@ -453,6 +453,8 @@ func (s *Server) refreshAsync() {
 }
 
 // Refresh refreshes the state of the server in response to external signal (e.g. SIGHUP).
+//
+// +checklocksexclude:s.serverMutex
 func (s *Server) Refresh() {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
@@ -584,6 +586,7 @@ func (s *Server) endUpload(ctx context.Context, src snapshot.SourceInfo, mwe *no
 	s.parallelSnapshotsChanged.Signal()
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) sendSnapshotReport(st notifydata.MultiSnapshotStatus) {
 	s.serverMutex.Lock()
 	rep := s.rep
@@ -618,6 +621,8 @@ func (s *Server) notificationTemplateOptions() notifytemplate.Options {
 
 // SetRepository sets the repository (nil is allowed and indicates server that is not
 // connected to the repository).
+//
+// +checklocksexclude:s.serverMutex
 func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
@@ -738,7 +743,7 @@ func (s *Server) syncSourcesLocked(ctx context.Context) error {
 			sm := newSourceManager(src, s, s.rep)
 			s.sourceManagers[src] = sm
 
-			sm.start(ctx, s.isLocal(src))
+			sm.start(ctx, isLocalSource(s.rep.ClientOptions(), src))
 		}
 	}
 
@@ -1021,11 +1026,11 @@ func (s *Server) runMaintenanceTask(ctx context.Context, dr repo.DirectRepositor
 	}), "unable to run maintenance")
 }
 
-// +checklocksread:s.serverMutex
-func (s *Server) isLocal(src snapshot.SourceInfo) bool {
-	return s.rep.ClientOptions().Hostname == src.Host && !s.rep.ClientOptions().ReadOnly
+func isLocalSource(o repo.ClientOptions, src snapshot.SourceInfo) bool {
+	return o.Hostname == src.Host && !o.ReadOnly
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) getOrCreateSourceManager(ctx context.Context, src snapshot.SourceInfo) *sourceManager {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
@@ -1035,12 +1040,13 @@ func (s *Server) getOrCreateSourceManager(ctx context.Context, src snapshot.Sour
 		sm := newSourceManager(src, s, s.rep)
 		s.sourceManagers[src] = sm
 
-		sm.start(ctx, s.isLocal(src))
+		sm.start(ctx, isLocalSource(s.rep.ClientOptions(), src))
 	}
 
 	return s.sourceManagers[src]
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) deleteSourceManager(ctx context.Context, src snapshot.SourceInfo) bool {
 	s.serverMutex.Lock()
 	sm := s.sourceManagers[src]
@@ -1057,6 +1063,7 @@ func (s *Server) deleteSourceManager(ctx context.Context, src snapshot.SourceInf
 	return true
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) snapshotAllSourceManagers() map[snapshot.SourceInfo]*sourceManager {
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
@@ -1064,9 +1071,23 @@ func (s *Server) snapshotAllSourceManagers() map[snapshot.SourceInfo]*sourceMana
 	return maps.Clone(s.sourceManagers)
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) getSchedulerItems(ctx context.Context, now time.Time) []scheduler.Item {
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
+
+	if s.rep == nil {
+		// A scheduler from a previous s.rep could have been waiting to acquire
+		// s.serverMutex and now s.rep is unset, so nothing to do for the scheduler
+		// instance that is calling this function. A new scheduler is started
+		// for a new `s.rep`.
+		// There is still a case when a lingering scheduler will get scheduler
+		// items for a different `s.rep` than the one for which the scheduler
+		// was originally started. In this case, the scheduler will (likely)
+		// stop after getting the items from below and no additional tasks will
+		// be executed
+		return nil
+	}
 
 	var result []scheduler.Item
 
@@ -1093,9 +1114,11 @@ func (s *Server) getSchedulerItems(ctx context.Context, now time.Time) []schedul
 		}
 	}
 
+	cOpts := s.rep.ClientOptions()
+
 	// add next snapshot time for all local sources
 	for _, sm := range s.sourceManagers {
-		if !s.isLocal(sm.src) {
+		if !isLocalSource(cOpts, sm.src) {
 			continue
 		}
 
@@ -1159,6 +1182,8 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 }
 
 // Repository returns the repository the server is currently connected to, or nil.
+//
+// +checklocksexclude:s.serverMutex
 func (s *Server) Repository() repo.Repository {
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
