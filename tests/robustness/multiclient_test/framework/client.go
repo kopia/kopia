@@ -4,16 +4,17 @@ package framework
 
 import (
 	"context"
-
-	petname "github.com/dustinkirkland/golang-petname"
-	"github.com/google/uuid"
+	"fmt"
+	mathrand "math/rand/v2"
+	"sync/atomic"
 )
-
-const nameLen int = 2
 
 type clientKeyT struct{}
 
-var clientKey clientKeyT
+var (
+	clientKey   clientKeyT
+	clientCount atomic.Uint32
+)
 
 // Client is a unique client for use in multiclient robustness tests.
 type Client struct {
@@ -22,7 +23,7 @@ type Client struct {
 
 func newClient() *Client {
 	return &Client{
-		ID: petname.Generate(nameLen, "-") + "-" + uuid.NewString(),
+		ID: fmt.Sprintf("%02d-%08x", clientCount.Add(1), mathrand.Uint32()),
 	}
 }
 
