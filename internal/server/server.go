@@ -1067,6 +1067,19 @@ func (s *Server) getSchedulerItems(ctx context.Context, now time.Time) []schedul
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
 
+	if s.rep == nil {
+		// A scheduler from a previous s.rep could have been waiting to acquire
+		// s.serverMutex and now s.rep is unset, so nothing to do for the scheduler
+		// instance that is calling this function. A new scheduler is started
+		// for a new `s.rep`.
+		// There is still a case when a lingering scheduler will get scheduler
+		// items for a different `s.rep` than the one for which the scheduler
+		// was originally started. In this case, the scheduler will (likely)
+		// stop after getting the items from below and no additional tasks will
+		// be executed
+		return nil
+	}
+
 	var result []scheduler.Item
 
 	s.nextRefreshTimeLock.Lock()
