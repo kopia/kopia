@@ -19,6 +19,7 @@ func TestHashPassword_encoding(t *testing.T) {
 	h, err := HashPassword(bogusPassword)
 	require.NoError(t, err)
 	require.NotEmpty(t, h)
+	require.NotEqual(t, bogusPassword, h)
 
 	// roundtrip
 	ph, err := decodeHashedPassword(h)
