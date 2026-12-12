@@ -23,7 +23,7 @@ import (
 	"github.com/kopia/kopia/internal/testutil"
 )
 
-var globalRandomNameCounter = new(int32)
+var globalRandomNameCounter atomic.Uint32
 
 func intOrDefault(a, b int) int {
 	if a > 0 {
@@ -100,7 +100,7 @@ func randomName(opt DirectoryTreeOptions) string {
 		s += randomUnicodeName(l)
 	}
 
-	return fmt.Sprintf("%v.%v", s, atomic.AddInt32(globalRandomNameCounter, 1))
+	return fmt.Sprintf("%v.%v", s, globalRandomNameCounter.Add(1))
 }
 
 // DirectoryTreeOptions lists options for CreateDirectoryTree.
