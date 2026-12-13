@@ -3,9 +3,13 @@ package snapshot
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	stderrors "errors"
 	"slices"
 	"sort"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/pkg/errors"
 
@@ -118,6 +122,8 @@ func (p *Permissions) UnmarshalJSON(b []byte) error {
 }
 
 // DirEntry represents a directory entry as stored in JSON stream.
+//
+//nolint:recvcheck // MarshalJSONTo must also work on non-addressable DirEntry values.
 type DirEntry struct {
 	Name        string               `json:"name,omitempty"`
 	Type        EntryType            `json:"type,omitempty"`
@@ -128,6 +134,48 @@ type DirEntry struct {
 	GroupID     uint32               `json:"gid,omitempty"`
 	ObjectID    object.ID            `json:"obj"`
 	DirSummary  *fs.DirectorySummary `json:"summ,omitempty"`
+}
+
+type dirEntryFields DirEntry
+
+type dirEntryJSON struct {
+	*dirEntryFields
+	NameBytes []byte `json:"nameBytes,omitempty"`
+}
+
+// MarshalJSONTo preserves the original bytes when JSON would replace invalid UTF-8.
+func (e DirEntry) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if utf8.ValidString(e.Name) {
+		// Use the default encoding for ordinary names.
+		return stderrors.ErrUnsupported
+	}
+
+	// Older readers see the same replacement characters as before.
+	fields := dirEntryFields(e)
+	fields.Name = string([]rune(e.Name))
+
+	//nolint:wrapcheck
+	return jsonv2.MarshalEncode(enc, dirEntryJSON{dirEntryFields: &fields, NameBytes: []byte(e.Name)})
+}
+
+// UnmarshalJSONFrom restores the original filename when present.
+func (e *DirEntry) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	wire := dirEntryJSON{dirEntryFields: (*dirEntryFields)(e)}
+	if err := jsonv2.UnmarshalDecode(dec, &wire); err != nil {
+		return errors.Wrap(err, "invalid directory entry")
+	}
+
+	if wire.NameBytes != nil {
+		name := string(wire.NameBytes)
+		// The two representations must agree after JSON's UTF-8 replacement.
+		if string([]rune(name)) != e.Name {
+			return errors.New("directory entry name does not match nameBytes")
+		}
+
+		e.Name = name
+	}
+
+	return nil
 }
 
 // Clone returns a clone of the entry.
