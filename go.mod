@@ -49,7 +49,7 @@ require (
 	github.com/studio-b12/gowebdav v0.13.0
 	github.com/tg123/go-htpasswd v1.2.5
 	github.com/zalando/go-keyring v0.2.8
-	github.com/zeebo/blake3 v0.2.4
+	github.com/zeebo/blake3 v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
