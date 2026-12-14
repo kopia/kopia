@@ -80,11 +80,11 @@ func NewFormattingOptionsProvider(f0 *ContentFormat, formatBytes []byte) (Provid
 	f := &clone
 	formatVersion := f.Version
 
-	if formatVersion < MinSupportedReadVersion || formatVersion > CurrentWriteVersion {
+	if formatVersion < MinSupportedReadVersion || formatVersion > MaxSupportedReadVersion {
 		return nil, errors.Errorf("can't handle repositories created using version %v (min supported %v, max supported %v)", formatVersion, MinSupportedReadVersion, MaxSupportedReadVersion)
 	}
 
-	if formatVersion < MinSupportedWriteVersion || formatVersion > CurrentWriteVersion {
+	if formatVersion < MinSupportedWriteVersion || formatVersion > MaxSupportedWriteVersion {
 		return nil, errors.Errorf("can't handle repositories created using version %v (min supported %v, max supported %v)", formatVersion, MinSupportedWriteVersion, MaxSupportedWriteVersion)
 	}
 

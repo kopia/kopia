@@ -36,13 +36,13 @@ func TestGatherBytes(t *testing.T) {
 		},
 		{
 			whole: []byte{},
-			sliced: Bytes{Slices: [][]byte{
+			sliced: Bytes{slices: [][]byte{
 				nil,
 			}},
 		},
 		{
 			whole: []byte{},
-			sliced: Bytes{Slices: [][]byte{
+			sliced: Bytes{slices: [][]byte{
 				nil,
 				{},
 				nil,
@@ -54,7 +54,7 @@ func TestGatherBytes(t *testing.T) {
 		},
 		{
 			whole: sample1,
-			sliced: Bytes{Slices: [][]byte{
+			sliced: Bytes{slices: [][]byte{
 				nil,
 				sample1,
 				nil,
@@ -62,14 +62,14 @@ func TestGatherBytes(t *testing.T) {
 		},
 		{
 			whole: sample1,
-			sliced: Bytes{Slices: [][]byte{
+			sliced: Bytes{slices: [][]byte{
 				sample1[0:20],
 				sample1[20:],
 			}},
 		},
 		{
 			whole: sample1,
-			sliced: Bytes{Slices: [][]byte{
+			sliced: Bytes{slices: [][]byte{
 				sample1[0:20],
 				nil, // zero-length
 				{},  // zero-length
@@ -78,7 +78,7 @@ func TestGatherBytes(t *testing.T) {
 		},
 		{
 			whole: sample1,
-			sliced: Bytes{Slices: [][]byte{
+			sliced: Bytes{slices: [][]byte{
 				sample1[0:10],
 				sample1[10:25],
 				sample1[25:30],
@@ -162,7 +162,7 @@ func TestGatherBytesReadSeeker(t *testing.T) {
 
 	require.Len(t, buf, tmp.Length())
 
-	reader := tmp.inner.Reader()
+	reader := tmp.Bytes().Reader()
 	defer reader.Close() //nolint:errcheck
 
 	// TestReader tests that reading from r returns the expected file content.
@@ -229,12 +229,13 @@ func TestGatherBytesReaderAtErrorResponses(t *testing.T) {
 			defer wrt.Close()
 
 			wrt.Append(contentBuf)
-			require.Equalf(t, defaultAllocator.chunkSize, wrt.alloc.chunkSize,
-				"this test expects that the default-allocator will be used, but we are using: %#v", wrt.alloc)
+			a := wrt.allocator()
+			require.Equalf(t, defaultAllocator.chunkSize, a.chunkSize,
+				"this test expects that the default-allocator will be used, but we are using: %#v", a)
 
 			// get the reader out of the WriteBuffer so we can read what was written
 			// (presume all 0s)
-			reader := wrt.inner.Reader()
+			reader := wrt.Bytes().Reader()
 			defer reader.Close() //nolint:errcheck
 
 			// get the reader as a ReaderAt
@@ -317,13 +318,16 @@ func TestGatherBytesReaderAtVariableInputBufferSizes(t *testing.T) {
 			// write the generated data
 			n, err := preWrt.Write(buf)
 			require.NoErrorf(t, err, "Write() failed, inputBufferSize: %v", tc.inputBufferSize)
-			require.Equalf(t, defaultAllocator.chunkSize, preWrt.alloc.chunkSize,
-				"this test expects that the default-allocator will be used, but we are using: %#v", preWrt.alloc)
+
+			a := preWrt.allocator()
+
+			require.Equalf(t, defaultAllocator.chunkSize, a.chunkSize,
+				"this test expects that the default-allocator will be used, but we are using: %#v", a)
 
 			require.Lenf(t, buf, n, "unexpected size of data written, inputBufferSize: %d", tc.inputBufferSize)
 
 			// get the reader out of the WriteBuffer so we can read what was written
-			preRdr := preWrt.inner.Reader()
+			preRdr := preWrt.Bytes().Reader()
 			_, ok := preRdr.(io.ReaderAt)
 			require.Truef(t, ok, "MUST implement io.ReaderAt, inputBufferSize: %d", tc.inputBufferSize)
 

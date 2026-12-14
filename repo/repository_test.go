@@ -21,8 +21,8 @@ import (
 	"github.com/kopia/kopia/internal/gather"
 	"github.com/kopia/kopia/internal/metricid"
 	"github.com/kopia/kopia/internal/releasable"
+	"github.com/kopia/kopia/internal/reposervertesting"
 	"github.com/kopia/kopia/internal/repotesting"
-	"github.com/kopia/kopia/internal/servertesting"
 	"github.com/kopia/kopia/internal/testlogging"
 	"github.com/kopia/kopia/internal/testutil"
 	"github.com/kopia/kopia/repo"
@@ -423,21 +423,25 @@ func TestInitializeWithBlobCfgRetentionBlob(t *testing.T) {
 		"repository already initialized")
 
 	// backup blobcfg blob
-	{
+	func() {
+		var b gather.WriteBuffer
+		defer b.Close()
+
 		// backup & corrupt the blobcfg blob
-		d.Reset()
-		require.NoError(t, env.RepositoryWriter.BlobStorage().GetBlob(ctx, format.KopiaBlobCfgBlobID, 0, -1, &d))
-		corruptedData := d.Dup()
-		corruptedData.Append([]byte("bad bits"))
-		require.NoError(t, env.RepositoryWriter.BlobStorage().PutBlob(ctx, format.KopiaBlobCfgBlobID, corruptedData.Bytes(), blob.PutOptions{}))
+		require.NoError(t, env.RepositoryWriter.BlobStorage().GetBlob(ctx, format.KopiaBlobCfgBlobID, 0, -1, &b))
+
+		originalBlobCfg := b.ToByteSlice()
+
+		b.Append([]byte("bad bits"))
+		require.NoError(t, env.RepositoryWriter.BlobStorage().PutBlob(ctx, format.KopiaBlobCfgBlobID, b.Bytes(), blob.PutOptions{}))
 
 		// verify that we error out on corrupted blobcfg blob
 		_, err := repo.Open(ctx, env.ConfigFile(), env.Password, &repo.Options{})
 		require.ErrorContains(t, err, "invalid repository password")
 
 		// restore the original blob
-		require.NoError(t, env.RepositoryWriter.BlobStorage().PutBlob(ctx, format.KopiaBlobCfgBlobID, d.Bytes(), blob.PutOptions{}))
-	}
+		require.NoError(t, env.RepositoryWriter.BlobStorage().PutBlob(ctx, format.KopiaBlobCfgBlobID, gather.FromSlice(originalBlobCfg), blob.PutOptions{}))
+	}()
 
 	// verify that we'd hard-fail on unexpected errors on blobcfg blob-puts
 	// when creating a new repository
@@ -656,19 +660,19 @@ func TestWriteSessionFlushOnSuccess(t *testing.T) {
 func TestWriteSessionFlushOnSuccessClient(t *testing.T) {
 	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant, repotesting.Options{})
 
-	apiServerInfo := servertesting.StartServer(t, env, true)
+	apiServerInfo := reposervertesting.Start(t, env)
 
 	var beforeFlushCount, afterFlushCount atomic.Int32
 
 	ctx2, cancel := context.WithCancel(testlogging.Context(t))
 	defer cancel()
 
-	rep, err := servertesting.ConnectAndOpenAPIServer(t, ctx2, apiServerInfo, repo.ClientOptions{
-		Username: servertesting.TestUsername,
-		Hostname: servertesting.TestHostname,
+	rep, err := reposervertesting.ConnectAndOpen(t, ctx2, apiServerInfo, repo.ClientOptions{
+		Username: reposervertesting.TestUsername,
+		Hostname: reposervertesting.TestHostname,
 	}, content.CachingOptions{
 		CacheDirectory: testutil.TempDirectory(t),
-	}, servertesting.TestPassword, &repo.Options{
+	}, reposervertesting.TestPassword, &repo.Options{
 		BeforeFlush: []repo.RepositoryWriterCallback{
 			func(ctx context.Context, w repo.RepositoryWriter) error {
 				beforeFlushCount.Add(1)
@@ -724,14 +728,14 @@ func TestWriteSessionFlushOnSuccessClient(t *testing.T) {
 func TestConnectAPIServerInvalidPasswordDoesNotLeakPersistentCache(t *testing.T) {
 	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant, repotesting.Options{})
 
-	apiServerInfo := servertesting.StartServer(t, env, true)
+	apiServerInfo := reposervertesting.Start(t, env)
 
 	baselinePersistentCacheCount := len(releasable.Active()["persistent-cache"])
 	configFile := filepath.Join(t.TempDir(), "repo.config")
 
 	err := repo.ConnectAPIServer(ctx, configFile, apiServerInfo, "invalid-password", &repo.ConnectOptions{
-		Username:              servertesting.TestUsername,
-		Hostname:              servertesting.TestHostname,
+		Username:              reposervertesting.TestUsername,
+		Hostname:              reposervertesting.TestHostname,
 		CacheDirectory:        testutil.TempDirectory(t),
 		ContentCacheSizeBytes: 1 << 20,
 	})

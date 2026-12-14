@@ -29,8 +29,8 @@ type Params struct {
 	ListParallelism int `json:"listParallelism"`
 }
 
-// isOwnedByByThisUser determines whether current user is the maintenance owner.
-func (p *Params) isOwnedByByThisUser(rep repo.Repository) bool {
+// isOwnedByThisUser determines whether current user is the maintenance owner.
+func (p *Params) isOwnedByThisUser(rep repo.Repository) bool {
 	return p.Owner == rep.ClientOptions().UsernameAtHost()
 }
 
@@ -68,16 +68,6 @@ func HasParams(ctx context.Context, rep repo.Repository) (bool, error) {
 	}
 
 	return len(md) > 0, nil
-}
-
-// IsOwnedByThisUser determines whether current user is the maintenance owner.
-func IsOwnedByThisUser(ctx context.Context, rep repo.Repository) (bool, error) {
-	p, err := GetParams(ctx, rep)
-	if err != nil {
-		return false, errors.Wrap(err, "error getting maintenance params")
-	}
-
-	return p.isOwnedByByThisUser(rep), nil
 }
 
 // GetParams returns repository-wide maintenance parameters.
