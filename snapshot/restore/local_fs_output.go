@@ -203,6 +203,11 @@ func (o *FilesystemOutput) FileExists(_ context.Context, relativePath string, e 
 		return false
 	}
 
+	if hasUnknownAttributes(e) {
+		// the time is a placeholder, so it cannot tell whether the file is the same
+		return false
+	}
+
 	timeDelta := st.ModTime().Sub(e.ModTime())
 	if timeDelta < 0 {
 		timeDelta = -timeDelta
@@ -274,7 +279,7 @@ func (o *FilesystemOutput) setAttributes(targetPath string, e fs.Entry, modclear
 	// An entry restored by object ID alone has placeholder attributes (0555 or 0644, epoch time).
 	// Applying them would make the target read-only or date it from 1970, so keep the target as it is.
 	if hasUnknownAttributes(e) {
-		return nil
+		return o.clearModeBits(targetPath, modclear)
 	}
 
 	le, err := localfs.NewEntry(targetPath)
@@ -315,6 +320,24 @@ func (o *FilesystemOutput) setAttributes(targetPath string, e fs.Entry, modclear
 		if err = o.maybeIgnorePermissionError(osChtimes(targetPath, e.ModTime(), e.ModTime())); err != nil {
 			return errors.Wrap(err, "could not change mod time on "+targetPath)
 		}
+	}
+
+	return nil
+}
+
+// clearModeBits clears modclear on targetPath, such as the write bits of a shallow placeholder.
+func (o *FilesystemOutput) clearModeBits(targetPath string, modclear os.FileMode) error {
+	if modclear == 0 || o.SkipPermissions {
+		return nil
+	}
+
+	st, err := os.Lstat(targetPath)
+	if err != nil {
+		return errors.Wrap(err, "could not stat "+targetPath)
+	}
+
+	if err := o.maybeIgnorePermissionError(os.Chmod(targetPath, st.Mode().Perm()&^modclear)); err != nil {
+		return errors.Wrap(err, "could not change permissions on "+targetPath)
 	}
 
 	return nil

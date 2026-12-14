@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/fs"
+	"github.com/kopia/kopia/fs/localfs"
 	"github.com/kopia/kopia/internal/mockfs"
 	"github.com/kopia/kopia/internal/repotesting"
 	"github.com/kopia/kopia/repo"
@@ -91,6 +92,33 @@ func TestRestoreByObjectIDKeepsTargetAttributes(t *testing.T) {
 
 		requireOriginalAttributes(t, target, 0o640)
 	})
+
+	t.Run("shallow file by object ID", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "restored.txt")
+
+		// a negative depth makes even the root a placeholder
+		restoreTo(ctx, t, te.Repository, byObjectID("sub/file.txt"), target, restore.Options{Parallel: 1, RestoreDirEntryAtDepth: -1})
+
+		st, err := os.Stat(target + localfs.ShallowEntrySuffix)
+		require.NoError(t, err)
+		require.Zero(t, st.Mode().Perm()&0o222, "placeholder is writable: %v", st.Mode())
+	})
+
+	t.Run("incremental file by object ID", func(t *testing.T) {
+		dir := t.TempDir()
+		target := filepath.Join(dir, "restored.txt")
+
+		// a target dated from the epoch, as left by an older restore, must not count as up to date
+		require.NoError(t, os.WriteFile(target, []byte("CONTENT"), 0o600))
+		require.NoError(t, os.Chtimes(target, time.Unix(0, 0), time.Unix(0, 0)))
+
+		stats := restoreTo(ctx, t, te.Repository, byObjectID("sub/file.txt"), target, restore.Options{Parallel: 1, RestoreDirEntryAtDepth: math.MaxInt32, Incremental: true})
+		require.Zero(t, stats.SkippedCount)
+
+		data, err := os.ReadFile(target)
+		require.NoError(t, err)
+		require.Equal(t, "content", string(data))
+	})
 }
 
 func requireAttributes(t *testing.T, path string, mode os.FileMode, notBefore time.Time) {
@@ -100,6 +128,7 @@ func requireAttributes(t *testing.T, path string, mode os.FileMode, notBefore ti
 	require.NoError(t, err)
 	require.Equal(t, mode, st.Mode().Perm())
 	require.False(t, st.ModTime().Before(notBefore), "%v dated %v", path, st.ModTime())
+	require.NotEqual(t, int64(0), st.ModTime().Unix(), "%v dated from the epoch", path)
 }
 
 func requireOriginalAttributes(t *testing.T, path string, mode os.FileMode) {
@@ -117,11 +146,13 @@ func restoreIntoDir(ctx context.Context, t *testing.T, rep repo.Repository, e fs
 
 	target := filepath.Join(t.TempDir(), "target")
 	require.NoError(t, os.Mkdir(target, 0o750))
+	// the umask may have masked the mode given to Mkdir
+	require.NoError(t, os.Chmod(target, 0o750))
 
 	before, err := os.Stat(target)
 	require.NoError(t, err)
 
-	restoreTo(ctx, t, rep, e, target)
+	restoreTo(ctx, t, rep, e, target, defaultOptions)
 
 	return target, before.ModTime()
 }
@@ -136,12 +167,14 @@ func restoreIntoFile(ctx context.Context, t *testing.T, rep repo.Repository, e f
 	require.NoError(t, err)
 
 	target := filepath.Join(dir, "restored.txt")
-	restoreTo(ctx, t, rep, e, target)
+	restoreTo(ctx, t, rep, e, target, defaultOptions)
 
 	return target, before.ModTime()
 }
 
-func restoreTo(ctx context.Context, t *testing.T, rep repo.Repository, e fs.Entry, target string) {
+var defaultOptions = restore.Options{Parallel: 1, RestoreDirEntryAtDepth: math.MaxInt32}
+
+func restoreTo(ctx context.Context, t *testing.T, rep repo.Repository, e fs.Entry, target string, opts restore.Options) restore.Stats {
 	t.Helper()
 
 	out := &restore.FilesystemOutput{
@@ -152,6 +185,8 @@ func restoreTo(ctx context.Context, t *testing.T, rep repo.Repository, e fs.Entr
 	}
 	require.NoError(t, out.Init(ctx))
 
-	_, err := restore.Entry(ctx, rep, out, e, restore.Options{Parallel: 1, RestoreDirEntryAtDepth: math.MaxInt32})
+	stats, err := restore.Entry(ctx, rep, out, e, opts)
 	require.NoError(t, err)
+
+	return stats
 }
