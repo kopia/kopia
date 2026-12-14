@@ -271,6 +271,12 @@ func (o *FilesystemOutput) SymlinkExists(ctx context.Context, relativePath strin
 // on targetPath. modclear will clear the specified FileMod bits. Pass 0
 // to not clear any.
 func (o *FilesystemOutput) setAttributes(targetPath string, e fs.Entry, modclear os.FileMode) error {
+	// An entry restored by object ID alone has placeholder attributes (0555 or 0644, epoch time).
+	// Applying them would make the target read-only or date it from 1970, so keep the target as it is.
+	if hasUnknownAttributes(e) {
+		return nil
+	}
+
 	le, err := localfs.NewEntry(targetPath)
 	if err != nil {
 		return errors.Wrap(err, "could not create local FS entry for "+targetPath)
@@ -312,6 +318,12 @@ func (o *FilesystemOutput) setAttributes(targetPath string, e fs.Entry, modclear
 	}
 
 	return nil
+}
+
+func hasUnknownAttributes(e fs.Entry) bool {
+	u, ok := e.(interface{ AttributesUnknown() bool })
+
+	return ok && u.AttributesUnknown()
 }
 
 func isSymlink(e fs.Entry) bool {
