@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -164,6 +165,31 @@ func TestServerUIAccessDeniedToRemoteUser(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("static files", func(t *testing.T) {
+		doGet := func(t *testing.T, c *apiclient.KopiaAPIClient) (int, http.Header, string) {
+			t.Helper()
+
+			resp, err := c.HTTPClient.Get(si.BaseURL + "/")
+			require.NoError(t, err)
+
+			defer resp.Body.Close() //nolint:errcheck
+
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+
+			return resp.StatusCode, resp.Header, string(body)
+		}
+
+		status, header, body := doGet(t, remoteUserClient)
+		require.Equal(t, http.StatusUnauthorized, status)
+		require.True(t, strings.HasPrefix(header.Get("WWW-Authenticate"), "Basic"))
+		require.Contains(t, body, "UI Access denied")
+
+		status, _, _ = doGet(t, uiUserClient)
+		require.NotEqual(t, http.StatusUnauthorized, status)
+		require.NotEqual(t, http.StatusForbidden, status)
+	})
 }
 
 func TestServer_GetCapacity(t *testing.T) {

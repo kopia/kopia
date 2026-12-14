@@ -828,7 +828,8 @@ func (s *Server) ServeStaticFiles(m *mux.Router, fs http.FileSystem) {
 
 		//nolint:contextcheck
 		if !requireUIUser(rc.req.Context(), rc) {
-			http.Error(w, `UI Access denied. See https://github.com/kopia/kopia/issues/880#issuecomment-798421751 for more information.`, http.StatusForbidden)
+			w.Header().Set("WWW-Authenticate", `Basic realm="Kopia"`)
+			http.Error(w, `UI Access denied. See https://github.com/kopia/kopia/issues/880#issuecomment-798421751 for more information.`, http.StatusUnauthorized)
 			return
 		}
 
