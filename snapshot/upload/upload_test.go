@@ -945,10 +945,22 @@ func cancelInBackground(cancel func()) <-chan struct{} {
 // Regression test for https://github.com/kopia/kopia/issues/4628: a checkpoint that is still
 // running when the upload finishes must complete before the cancellation function returns,
 // otherwise its manifest can be saved after the final snapshot and is never cleaned up.
+// Stopping the checkpointer must not cancel the upload either: a checkpoint interrupted at
+// shutdown would leave the final snapshot marked as canceled although all data was uploaded.
 func TestPeriodicCheckpointCancelWaitsForCheckpointInProgress(t *testing.T) {
 	t.Parallel()
 
 	u, fakeTicker, ctx := newCheckpointTestUploader(t)
+
+	// a real root object, so that the checkpoint saves a manifest, applies the retention
+	// policy and flushes after cancellation has been requested.
+	w := u.repo.NewObjectWriter(ctx, object.WriterOptions{})
+	_, err := w.Write([]byte("checkpoint"))
+	require.NoError(t, err)
+
+	oid, err := w.Result()
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
 
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -959,10 +971,12 @@ func TestPeriodicCheckpointCancelWaitsForCheckpointInProgress(t *testing.T) {
 		close(started)
 		<-release
 
-		return nil, nil
+		return &snapshot.DirEntry{Name: "root", Type: snapshot.EntryTypeDirectory, ObjectID: oid}, nil
 	})
 
-	cancel := u.periodicallyCheckpoint(ctx, &cp, &snapshot.Manifest{})
+	cancel := u.periodicallyCheckpoint(ctx, &cp, &snapshot.Manifest{
+		Source: snapshot.SourceInfo{Host: "host", UserName: "user", Path: "/path"},
+	})
 
 	fakeTicker <- clock.Now()
 
@@ -983,6 +997,8 @@ func TestPeriodicCheckpointCancelWaitsForCheckpointInProgress(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("cancel did not return after the checkpoint finished")
 	}
+
+	require.False(t, u.IsCanceled(), "a checkpoint in progress at shutdown canceled the upload")
 }
 
 // The test hook must not block cancellation when the test stops reading it.
@@ -994,17 +1010,32 @@ func TestPeriodicCheckpointCancelDoesNotBlockOnUnreadTestHook(t *testing.T) {
 	// nobody reads checkpointFinished, so the checkpointer blocks after the checkpoint.
 	u.checkpointFinished = make(chan struct{})
 
+	checkpointing := make(chan struct{})
+
 	var cp checkpointRegistry
+
+	cp.addCheckpointCallback("root", func() (*snapshot.DirEntry, error) {
+		close(checkpointing)
+
+		return nil, nil
+	})
 
 	cancel := u.periodicallyCheckpoint(ctx, &cp, &snapshot.Manifest{})
 
 	fakeTicker <- clock.Now()
+
+	// Cancel only once the checkpoint is running: the checkpointer is then past its shutdown
+	// check and has to go through the test hook instead of returning early.
+	<-checkpointing
 
 	select {
 	case <-cancelInBackground(cancel):
 	case <-time.After(10 * time.Second):
 		t.Fatal("cancel did not return")
 	}
+
+	// the checkpoint succeeded, so the checkpointer did reach the test hook.
+	require.False(t, u.IsCanceled())
 }
 
 // A failed checkpoint cancels the upload and stops the checkpointer, cancellation must not hang.
