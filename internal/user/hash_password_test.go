@@ -1,19 +1,25 @@
 package user
 
 import (
+	cryptorand "crypto/rand"
+	"encoding/hex"
 	"strconv"
 	"testing"
 
-	petname "github.com/dustinkirkland/golang-petname"
 	"github.com/stretchr/testify/require"
 )
 
 func TestHashPassword_encoding(t *testing.T) {
-	bogusPassword := petname.Generate(2, "+")
+	var b [4]byte
+
+	cryptorand.Read(b[:])
+
+	bogusPassword := hex.EncodeToString(b[:])
 
 	h, err := HashPassword(bogusPassword)
 	require.NoError(t, err)
 	require.NotEmpty(t, h)
+	require.NotEqual(t, bogusPassword, h)
 
 	// roundtrip
 	ph, err := decodeHashedPassword(h)

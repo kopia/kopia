@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"sync/atomic"
 
 	"github.com/alecthomas/kingpin/v2"
 
@@ -28,12 +29,12 @@ func (c *App) RunSubcommand(ctx context.Context, kpapp *kingpin.Application, std
 
 	c.Attach(kpapp)
 
-	var exitError error
+	var exitError atomic.Pointer[error]
 
 	resultErr := make(chan error, 1)
 
 	c.exitWithError = func(ec error) {
-		exitError = ec
+		exitError.Store(&ec)
 	}
 
 	go func() {
@@ -52,8 +53,8 @@ func (c *App) RunSubcommand(ctx context.Context, kpapp *kingpin.Application, std
 			return
 		}
 
-		if exitError != nil {
-			resultErr <- exitError
+		if eError := exitError.Load(); eError != nil {
+			resultErr <- *eError
 			return
 		}
 	}()

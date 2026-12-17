@@ -8,8 +8,8 @@ import (
 	"io"
 	"os"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/internal/blobtesting"
@@ -48,7 +48,7 @@ func TestGCSStorage(t *testing.T) {
 
 	// use context that gets canceled after opening storage to ensure it's not used beyond New().
 	newctx, cancel := context.WithCancel(ctx)
-	st, err := gcs.New(newctx, mustGetOptionsOrSkip(t, uuid.NewString()), false)
+	st, err := gcs.New(newctx, mustGetOptionsOrSkip(t, uuid.New().String()), false)
 
 	cancel()
 	require.NoError(t, err)

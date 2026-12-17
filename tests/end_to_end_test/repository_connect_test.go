@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/internal/testutil"
@@ -54,7 +54,7 @@ func TestFilesystemSupportsTildeToReferToHome(t *testing.T) {
 	runner := testenv.NewInProcRunner(t)
 	e := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, runner)
 
-	subdir := "repo-" + uuid.NewString()
+	subdir := "repo-" + uuid.New().String()
 	fullPath := filepath.Join(home, subdir)
 
 	defer os.RemoveAll(fullPath)
