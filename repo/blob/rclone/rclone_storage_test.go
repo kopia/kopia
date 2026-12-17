@@ -14,8 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -272,7 +272,7 @@ func TestRCloneProviders(t *testing.T) {
 			ctx := testlogging.Context(t)
 
 			// we are using shared storage, append a guid so that tests don't collide
-			opt.RemotePath += "/" + uuid.NewString()
+			opt.RemotePath += "/" + uuid.New().String()
 
 			st, err := rclone.New(ctx, opt, true)
 			require.NoError(t, err)
@@ -290,7 +290,7 @@ func TestRCloneProviders(t *testing.T) {
 			// and kill rclone immediately after to ensure all writes are synchronous
 			var wg sync.WaitGroup
 
-			prefix := uuid.NewString()
+			prefix := uuid.New().String()
 
 			for i := range 10 {
 				wg.Go(func() {

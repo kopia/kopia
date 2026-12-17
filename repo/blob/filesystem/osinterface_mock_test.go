@@ -5,8 +5,8 @@ import (
 	"os"
 	"sync/atomic"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/pkg/errors"
 )
 
@@ -76,7 +76,7 @@ func (osi *mockOS) ReadDir(dirname string) ([]fs.DirEntry, error) {
 
 	if osi.readDirRemainingFileDeletedDirEntry.Add(-1) >= 0 {
 		// add a dir entry which will fail at Info() time
-		_, noSuchFileErr := os.Open(uuid.NewString())
+		_, noSuchFileErr := os.Open(uuid.New().String())
 
 		ent = append(ent, &mockDirEntryInfoError{nil, noSuchFileErr})
 	}

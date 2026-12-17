@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/mxk/go-vss"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
@@ -69,7 +69,7 @@ func TestShadowCopy(t *testing.T) {
 func createAutoDelete(t *testing.T, dir string) *os.File {
 	t.Helper()
 
-	fullpath := filepath.Join(dir, uuid.NewString())
+	fullpath := filepath.Join(dir, uuid.New().String())
 
 	fname, err := syscall.UTF16PtrFromString(fullpath)
 	require.NoError(t, err, "constructing file name UTF16Ptr")
