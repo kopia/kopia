@@ -16,6 +16,8 @@ import (
 	"github.com/kopia/kopia/snapshot"
 )
 
+const dstGapLookahead = 2 * time.Hour
+
 // TimeOfDay represents the time of day (hh:mm) using 24-hour time format.
 //
 //nolint:recvcheck
@@ -142,8 +144,6 @@ func (p *SchedulingPolicy) NextSnapshotTime(previousSnapshotTime, now time.Time)
 
 // Get next ToD snapshot.
 func (p *SchedulingPolicy) getNextTimeOfDaySnapshot(now time.Time) (time.Time, bool) {
-	const oneDay = 24 * time.Hour
-
 	var nextSnapshotTime time.Time
 
 	ok := false
@@ -153,7 +153,19 @@ func (p *SchedulingPolicy) getNextTimeOfDaySnapshot(now time.Time) (time.Time, b
 		localSnapshotTime := time.Date(nowLocalTime.Year(), nowLocalTime.Month(), nowLocalTime.Day(), tod.Hour, tod.Minute, 0, 0, time.Local)
 
 		if now.After(localSnapshotTime) {
-			localSnapshotTime = localSnapshotTime.Add(oneDay)
+			localSnapshotTime = time.Date(nowLocalTime.Year(), nowLocalTime.Month(), nowLocalTime.Day()+1, tod.Hour, tod.Minute, 0, 0, time.Local)
+			if now.After(localSnapshotTime) {
+				// If tomorrow's wall-clock time falls in a midnight spring-forward DST gap,
+				// time.Date normalizes it back into the previous evening (before now).
+				// Shift forward by the DST offset delta so it lands right after the gap
+				// instead of skipping the day.
+				_, beforeOffset := localSnapshotTime.Zone()
+
+				_, afterOffset := localSnapshotTime.Add(dstGapLookahead).Zone()
+				if afterOffset > beforeOffset {
+					localSnapshotTime = localSnapshotTime.Add(time.Duration(afterOffset-beforeOffset) * time.Second)
+				}
+			}
 		}
 
 		if !ok || localSnapshotTime.Before(nextSnapshotTime) {
