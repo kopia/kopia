@@ -47,11 +47,13 @@ func (c *ignoreContext) shouldIncludeByName(ctx context.Context, path string, e 
 		shouldIgnore = !c.parent.shouldIncludeByName(ctx, path, e, policyTree)
 	}
 
+	matchPath, isDir := trimLeadingCurrentDir(path), e.IsDir()
+
 	for _, m := range c.matchers {
 		// If we already matched a pattern and concluded that the path should be ignored, we only check
 		// negated patterns (and vice versa)
 		if !shouldIgnore && !m.Negated() || shouldIgnore && m.Negated() {
-			shouldIgnore = m.Match(trimLeadingCurrentDir(path), e.IsDir())
+			shouldIgnore = m.Match(matchPath, isDir)
 		}
 	}
 
