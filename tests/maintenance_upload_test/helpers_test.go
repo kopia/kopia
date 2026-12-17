@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -194,18 +195,42 @@ type pendingUpload struct {
 	ctx context.Context //nolint:containedctx
 	w   repo.RepositoryWriter
 	man *snapshot.Manifest
+
+	closeOnce sync.Once
 }
 
-// openUpload opens the connection and the write session of an upload.
+// openUpload opens the connection and the write session of an upload. They are closed by
+// flushAndClose, or when the test ends if it fails before that.
 func (s *scenario) openUpload(t *testing.T, c connection) *pendingUpload {
 	t.Helper()
 
 	rep := s.openRepository(t, c)
 
 	ctx, w, err := rep.NewWriter(testContext(t), repo.WriteSessionOptions{Purpose: "upload"})
+	if err != nil {
+		s.closeRepository(t, rep)
+	}
+
 	require.NoError(t, err)
 
-	return &pendingUpload{rep: rep, ctx: ctx, w: w}
+	u := &pendingUpload{rep: rep, ctx: ctx, w: w}
+
+	// An open session of an API server client keeps the test server from shutting down.
+	t.Cleanup(func() { s.closeUpload(testlogging.ContextForCleanup(t), t, u) })
+
+	return u
+}
+
+// closeUpload closes the write session and the connection of the upload. Only the first
+// call has an effect.
+func (s *scenario) closeUpload(ctx context.Context, tb testing.TB, u *pendingUpload) {
+	tb.Helper()
+
+	u.closeOnce.Do(func() {
+		defer s.closeRepository(tb, u.rep)
+
+		require.NoError(tb, u.w.Close(ctx))
+	})
 }
 
 // uploadSource uploads the source directory. The snapshot is not saved.
@@ -250,8 +275,7 @@ func (s *scenario) flushAndClose(tb testing.TB, u *pendingUpload) {
 	tb.Helper()
 
 	require.NoError(tb, u.w.Flush(u.ctx))
-	require.NoError(tb, u.w.Close(u.ctx))
-	s.closeRepository(tb, u.rep)
+	s.closeUpload(u.ctx, tb, u)
 }
 
 // writeDeletedContent writes a content directly to the repository and then deletes it. Returns the content ID of the written content.
@@ -293,6 +317,8 @@ func (s *scenario) readThenWriteContent(t *testing.T, c connection, id content.I
 	ctx, w, err := rep.NewWriter(testContext(t), repo.WriteSessionOptions{Purpose: "write content again"})
 	require.NoError(t, err)
 
+	defer func() { require.NoError(t, w.Close(ctx)) }()
+
 	var rw contentReadWriter
 
 	if dw, ok := w.(repo.DirectRepositoryWriter); ok {
@@ -308,7 +334,6 @@ func (s *scenario) readThenWriteContent(t *testing.T, c connection, id content.I
 	require.NoError(t, err)
 
 	require.NoError(t, w.Flush(ctx))
-	require.NoError(t, w.Close(ctx))
 
 	return written
 }
