@@ -24,6 +24,7 @@ import (
 	"github.com/kopia/kopia/internal/contentlog/logparam"
 	"github.com/kopia/kopia/internal/gather"
 	"github.com/kopia/kopia/internal/grpcapi"
+	"github.com/kopia/kopia/internal/timetrack"
 	"github.com/kopia/kopia/notification"
 	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/notification/notifytemplate"
@@ -131,6 +132,7 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 
 	usernameAtHostname, err := s.authenticateGRPCSession(ctx, dr)
 	if err != nil {
+		grpcSessionsTotal.WithLabelValues(sessionOutcomeAuthFailed).Inc()
 		return err
 	}
 
@@ -150,11 +152,15 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 	opt, err := s.handleInitialSessionHandshake(srv, dr)
 	if err != nil {
 		userLog(ctx).Errorf("session handshake error: %v", err)
+		grpcSessionsTotal.WithLabelValues(sessionOutcomeHandshakeFailed).Inc()
+
 		return err
 	}
 
-	//nolint:wrapcheck
-	return repo.DirectWriteSession(ctx, dr, opt, func(ctx context.Context, dw repo.DirectRepositoryWriter) error {
+	grpcActiveSessions.Inc()
+	defer grpcActiveSessions.Dec()
+
+	err = repo.DirectWriteSession(ctx, dr, opt, func(ctx context.Context, dw repo.DirectRepositoryWriter) error {
 		// channel to which workers will be sending errors, only holds 1 slot and sends are non-blocking.
 		lastErr := make(chan error, 1)
 
@@ -178,8 +184,11 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 				return errors.Wrap(err, "unable to acquire semaphore")
 			}
 
+			grpcInflightRequests.Inc()
+
 			go func() {
 				defer s.sem.Release(1)
+				defer grpcInflightRequests.Dec()
 
 				s.handleSessionRequest(ctx, dw, authz, usernameAtHostname, req, func(resp *grpcapi.SessionResponse) {
 					if err := s.send(srv, req.GetRequestId(), resp); err != nil {
@@ -194,11 +203,43 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 
 		return nil
 	})
+
+	if err != nil {
+		grpcSessionsTotal.WithLabelValues(sessionOutcomeError).Inc()
+	} else {
+		grpcSessionsTotal.WithLabelValues(sessionOutcomeOK).Inc()
+	}
+
+	//nolint:wrapcheck
+	return err
 }
 
 var tracer = otel.Tracer("kopia/grpc")
 
 func (s *Server) handleSessionRequest(ctx context.Context, dw repo.DirectRepositoryWriter, authz auth.AuthorizationInfo, usernameAtHostname string, req *grpcapi.SessionRequest, respond func(*grpcapi.SessionResponse)) {
+	requestType := requestTypeName(req)
+	timer := timetrack.StartTimer()
+	failed := false
+
+	defer func() {
+		outcome := requestOutcomeSuccess
+		if failed {
+			outcome = requestOutcomeError
+		}
+
+		grpcRequestsTotal.WithLabelValues(requestType, outcome).Inc()
+		grpcRequestDurationSeconds.WithLabelValues(requestType).Observe(timer.Elapsed().Seconds())
+	}()
+
+	innerRespond := respond
+	respond = func(resp *grpcapi.SessionResponse) {
+		if resp.GetError() != nil {
+			failed = true
+		}
+
+		innerRespond(resp)
+	}
+
 	if req.GetTraceContext() != nil {
 		var tc propagation.TraceContext
 
