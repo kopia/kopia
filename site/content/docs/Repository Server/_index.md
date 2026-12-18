@@ -13,22 +13,38 @@ In repository server mode, each user is limited to seeing their own snapshots an
 
 >NOTE: Only snapshot and policy manifests are access-controlled, not the underlying contents. If two users share the same file, it will be backed using identical content IDs. The consequence is that if a third user can guess the content ID of files in the repository, they can access the files. Because content IDs are one-way salted hashes of contents, it should be impossible to guess content ID without possessing original content.
 
+>NOTE: A repository server encrypts data at rest in the repository, but the server administrator has access to the repository password and therefore to all data stored in it. Clients should only use a repository server they trust. Server-side ACLs are enforced for Kopia client (gRPC) connections; WebUI users can see snapshots from all users.
+
 ## Starting Repository Server
 
-Before starting the repository server, we must first [create and configure a repository](../repositories/#repositories). Finally, we must create a list of usernames and passwords that will be allowed to access it.
+Before starting the repository server, you need:
+
+- A Kopia repository (see [Repositories](../repositories/#repositories)). The server machine must be able to open this repository, for example using a local repository configuration file.
+- A TLS certificate and key (either generated with `--tls-generate-cert` or obtained from a CA).
+- A list of users allowed to connect to the server, if you plan to use Kopia clients with it.
+- Network access from clients to the server's listen address and port (the default port is `51515`).
+
 The repository server should be started in a location where:
 - all kopia clients can connect directly to the server;
 - the latency between the client and the server is low;
-- theres is sufficient bandwidth between the client and the server.
+- there is sufficient bandwidth between the client and the server.
+
+If a firewall is enabled on the server, remember to allow the Kopia port, for example on Linux with `ufw`:
+
+```shell
+sudo ufw allow 51515 comment 'kopia server via https'
+```
+
+The full list of options is available with `kopia server start --help` or in the [`kopia server start` command reference](../reference/command-line/common/server-start/).
 
 ### Configuring Allowed Users
 
-Starting in Kopia v0.8, allowed repository users can be configured using `kopia server user` commands. Each user is identified by its lowercase `username@hostname` where hostname by default is the name of the computer the client is connecting from (without domain name suffix).
+Starting in Kopia v0.8, allowed repository users can be configured using `kopia server users` commands. Each user is identified by its lowercase `username@hostname` where hostname by default is the name of the computer the client is connecting from (without domain name suffix).
 
 To add a user:
 
 ```shell
-kopia server user add myuser@mylaptop
+kopia server users add myuser@mylaptop
 Enter new password for user myuser@mylaptop: 
 Re-enter new password for verification: 
 
@@ -38,9 +54,9 @@ To refresh credentials in a running server use 'kopia server refresh' command.
 
 Other commands are also available:
 
-* `kopia server user list` - lists user accounts
-* `kopia server user set` - changes password
-* `kopia server user delete` - deletes user account
+* `kopia server users list` - lists user accounts
+* `kopia server users set` - changes password
+* `kopia server users delete` - deletes user account
 
 ### Auto-Generated TLS Certificate
 
@@ -76,6 +92,8 @@ openssl x509 -in ~/my.cert -noout -fingerprint -sha256 | sed 's/://g' | cut -f 2
 48537CCE585FED39FB26C639EB8EF38143592BA4B4E7677A84A31916398D40F7
 ```
 
+If you did not record the fingerprint when the certificate was created, you can print it again from the certificate file using the `openssl` command shown above.
+
 ### On Client Computer
 
 Assuming we're on another machine running as `user1@host1`, we can now run the following command to connect to the repository (notice we're using fingerprint obtained before without `:` separators)
@@ -85,6 +103,15 @@ kopia repository connect server --url https://<address>:51515 \
   --server-cert-fingerprint 48537cce585fed39fb26c639eb8ef38143592ba4b4e7677a84a31916398d40f7
 ```
 
+You will be prompted for the password of the Kopia user account (created with `kopia server users add`). The username and hostname must be lowercase `username@hostname`; if your operating system username or hostname contains uppercase characters, use `--override-username` and `--override-hostname`:
+
+```shell
+kopia repo connect server --url=https://11.222.111.222:51515 \
+  --override-username=johndoe --override-hostname=my-laptop
+```
+
+Note that `--url` (used by `repository connect server`) specifies the repository server's gRPC address, while `--address` (used by `server status`, `server refresh`, and other `server` control commands) specifies the server's control API address. Both must include the scheme and port, for example `https://server:51515`.
+
 Once connected, all snapshot and policy `kopia` commands should work for the current user, but low-level commands such as `repo status` will fail:
 
 ```shell
@@ -92,9 +119,33 @@ kopia repository status
 kopia: error: operation supported only on direct repository, try --help
 ```
 
-You can override username and hostname with this command :
+Synchronizing a repository directly to a repository server with `kopia repository sync-to server` is not supported. Use a supported storage provider (such as `filesystem` or `sftp`) as the target of `sync-to`, or connect the client to the server and create snapshots normally.
+
+### Running the Server
+
+After creating the repository, adding users, and creating or obtaining the certificate, start the server with:
+
 ```shell
-kopia repo connect server --url=http://11.222.111.222:51515 --override-username=johndoe --override-hostname=my-laptop
+KOPIA_PASSWORD="<password-for-the-repository>" \
+  kopia server start \
+    --tls-cert-file ~/my.cert \
+    --tls-key-file ~/my.key \
+    --address 0.0.0.0:51515
+```
+
+The `kopia server start` command runs the server in the foreground and does not daemonize itself. Keep the process running, or configure it to start automatically at boot using a service manager (for example, a systemd service on Linux; see [Kopia with systemd](#kopia-with-systemd)). For testing you can redirect it to the background with your shell, but a service manager is recommended for production.
+
+The WebUI is served at `https://<server>:51515/`. WebUI login uses the server username and password configured with `--server-username` and `--server-password` (or the `KOPIA_SERVER_USERNAME` and `KOPIA_SERVER_PASSWORD` environment variables). The default username is `kopia`. Accounts created with `kopia server users add` are for Kopia clients connecting over gRPC, not for WebUI login unless you configure the WebUI username to use one of those accounts.
+
+To enable the control API used by `kopia server status`, `refresh`, `snapshot`, `pause`, `resume`, `cancel`, and `shutdown`, start the server with `--server-control-username` and `--server-control-password` (or `KOPIA_SERVER_CONTROL_USER` and `KOPIA_SERVER_CONTROL_PASSWORD`), for example:
+
+```shell
+kopia server start \
+  --tls-cert-file ~/my.cert \
+  --tls-key-file ~/my.key \
+  --address 0.0.0.0:51515 \
+  --server-control-username control \
+  --server-control-password '<server-control-password>'
 ```
 
 ## Server Access Control (ACL)
@@ -227,6 +278,38 @@ kopia server acl remove --all
 
 Both commands default to preview mode and must be confirmed by passing `--delete` for safety.
 
+## Server control commands
+
+The following commands communicate with a running server's control API rather than opening the repository directly. They require the server to be started with a control username and password (`--server-control-username` and `--server-control-password`, or the `KOPIA_SERVER_CONTROL_USER` and `KOPIA_SERVER_CONTROL_PASSWORD` environment variables):
+
+```shell
+KOPIA_SERVER_ADDRESS=https://server:51515 \
+KOPIA_SERVER_USERNAME=control \
+KOPIA_SERVER_PASSWORD='<server-control-password>' \
+KOPIA_SERVER_CERT_FINGERPRINT=<fingerprint> \
+  kopia server status
+```
+
+The same authentication options can be passed as flags:
+
+```shell
+kopia server status \
+  --address=https://server:51515 [--server-cert-fingerprint=FINGERPRINT] \
+  --server-control-username=control \
+  --server-control-password=PASSWORD_HERE
+```
+
+Note that `--server-control-username` and `--server-control-password` are the control API credentials configured on the server, not a `username@hostname` repository user account. The `--address` flag is the server's control API address (for example `https://server:51515`), which is different from the `--url` flag used by `kopia repository connect server`.
+
+The snapshot-related commands act on snapshot sources managed by the running server:
+
+- `kopia server snapshot [SOURCE | --all]` (alias `kopia server upload`) triggers an immediate snapshot upload for one or more existing sources managed by the server. This does not create a new source; sources are created through the WebUI or by connecting a client.
+- `kopia server pause [SOURCE | --all]` pauses scheduled snapshots for the matching sources until resumed.
+- `kopia server resume [SOURCE | --all]` (alias `unpause`) resumes scheduled snapshots for the matching sources.
+- `kopia server cancel [SOURCE | --all]` cancels in-progress snapshot uploads for the matching sources.
+
+Without a source path, these commands require `--all`.
+
 ## Reloading server configuration 
 
 Kopia server will refresh its configuration by fetching it from repository periodically. To speed up this process after changing access control rules, adding or modifying users or to simply force server to discover new snapshots or policies, you may want to run:
@@ -234,11 +317,11 @@ Kopia server will refresh its configuration by fetching it from repository perio
 ```shell
 kopia server refresh \
   --address=https://server:port [--server-cert-fingerprint=FINGERPRINT] \
-  --server-username=control \
-  --server-password=PASSWORD_HERE
+  --server-control-username=control \
+  --server-control-password=PASSWORD_HERE
 ```
 
-To authenticate, pass any valid username and password configured on the server.
+To authenticate, pass the control API username and password configured on the server.
 
 Alternatively on Linux/macOS you can send `SIGHUP` signal to a running Kopia process to trigger a refresh.
 
@@ -311,7 +394,37 @@ kopia server start --address unix:/tmp/kopia.sock --tls-cert-file ~/my.cert --tl
 
 ## Kopia with systemd
 
-Kopia can be run as a socket-activated systemd service.  While socket activation is not typically needed
+`kopia server start` runs in the foreground and is not installed as a background service automatically. To start the server automatically at boot on Linux, create a systemd service and enable it, for example `/etc/systemd/system/kopia.service`:
+
+```shell
+[Unit]
+Description=Kopia repository server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kopia
+EnvironmentFile=/etc/kopia/kopia.env
+ExecStart=/usr/bin/kopia server start \
+  --config-file=/home/kopia/.config/kopia/repository.config \
+  --tls-cert-file=/home/kopia/my.cert \
+  --tls-key-file=/home/kopia/my.key \
+  --address=0.0.0.0:51515
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Provide `KOPIA_PASSWORD` and any other secrets to the service using an `EnvironmentFile` with appropriate file permissions rather than putting passwords directly in the unit file:
+
+```shell
+sudo systemctl daemon-reload
+sudo systemctl enable --now kopia.service
+```
+
+Kopia can also be run as a socket-activated systemd service. While socket activation is not typically needed
 for Kopia, it can be helpful to run it in a rootless Podman container or to control the permissions
 of the unix-domain-socket when running behind a reverse proxy.
 
@@ -338,7 +451,7 @@ WantedBy=sockets.target
 
 ### Configuring Allowed Users
 
-Prior to Kopia v0.8, the user list must be put in a text file formatted using the [htpasswd](https://httpd.apache.org/docs/2.4/programs/htpasswd.html) utility from Apache. This method is still supported in v0.8, but it's recommended to use `kopia server user` to manage users instead.
+Prior to Kopia v0.8, the user list must be put in a text file formatted using the [htpasswd](https://httpd.apache.org/docs/2.4/programs/htpasswd.html) utility from Apache. This method is still supported in v0.8, but it's recommended to use `kopia server users` to manage users instead.
 To create password file for two users: 
 ```shell
 htpasswd -c password.txt user1@host1
