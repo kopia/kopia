@@ -10,8 +10,8 @@ import (
 	"math/rand"
 	"sync"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"golang.org/x/sync/errgroup"
 
@@ -118,7 +118,7 @@ func ValidateProvider(ctx context.Context, st0 blob.Storage, opt Options) error 
 		}
 	}()
 
-	uberPrefix := blob.ID("z" + uuid.NewString())
+	uberPrefix := blob.ID("z" + uuid.New().String())
 	defer cleanupAllBlobs(ctx, st[0], uberPrefix)
 
 	prefix1 := uberPrefix + "a"

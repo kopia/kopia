@@ -5,14 +5,14 @@ package gather
 import (
 	"bytes"
 	"io"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/pkg/errors"
 )
 
 var (
 	//nolint:gochecknoglobals
-	invalidSliceBuf = []byte(uuid.NewString())
+	invalidSliceBuf = []byte(uuid.New().String())
 	// ErrInvalidOffset checkable error for supplying an invalid offset.
 	ErrInvalidOffset = errors.New("invalid offset")
 )

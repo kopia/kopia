@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/internal/repotesting"
@@ -100,7 +100,7 @@ func (s *formatSpecificTestSuite) TestContentRewrite(t *testing.T) {
 			for range tc.numPContents {
 				require.NoError(t, repo.WriteSession(ctx, env.Repository, repo.WriteSessionOptions{}, func(ctx context.Context, w repo.RepositoryWriter) error {
 					ow := w.NewObjectWriter(ctx, object.WriterOptions{MetadataCompressor: "zstd-fastest"})
-					fmt.Fprintf(ow, "%v", uuid.NewString())
+					fmt.Fprintf(ow, "%v", uuid.New().String())
 					_, err := ow.Result()
 
 					return err
@@ -110,7 +110,7 @@ func (s *formatSpecificTestSuite) TestContentRewrite(t *testing.T) {
 			for range tc.numQContents {
 				require.NoError(t, repo.WriteSession(ctx, env.Repository, repo.WriteSessionOptions{}, func(ctx context.Context, w repo.RepositoryWriter) error {
 					ow := w.NewObjectWriter(ctx, object.WriterOptions{Prefix: "k", MetadataCompressor: "zstd-fastest"})
-					fmt.Fprintf(ow, "%v", uuid.NewString())
+					fmt.Fprintf(ow, "%v", uuid.New().String())
 					_, err := ow.Result()
 
 					return err

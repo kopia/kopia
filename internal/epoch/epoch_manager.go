@@ -837,7 +837,7 @@ var errWriteIndexTryAgain = errors.New("try again")
 
 // WriteIndex writes new index blob by picking the appropriate prefix based on current epoch.
 func (e *Manager) WriteIndex(ctx0 context.Context, dataShards map[blob.ID]blob.Bytes) ([]blob.Metadata, error) {
-	written := map[blob.ID]blob.Metadata{}
+	written := make(map[blob.ID]blob.Metadata, len(dataShards))
 	writtenForEpoch := -1
 
 	attempt := 0
@@ -866,7 +866,8 @@ func (e *Manager) WriteIndex(ctx0 context.Context, dataShards map[blob.ID]blob.B
 			}
 
 			writtenForEpoch = cs.WriteEpoch
-			written = map[blob.ID]blob.Metadata{}
+
+			clear(written)
 		}
 
 		err = e.writeIndexShards(ctx, dataShards, written, cs)

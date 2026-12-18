@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/minio/minio-go/v7"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
@@ -846,7 +846,7 @@ func getVersionedTestStore(tb testing.TB, envName string) *s3Storage {
 	tb.Helper()
 
 	o := getProviderOptions(tb, envName)
-	o.Prefix = path.Join(tb.Name(), uuid.NewString()) + "/"
+	o.Prefix = path.Join(tb.Name(), uuid.New().String()) + "/"
 
 	s, err := newStorage(testlogging.Context(tb), o)
 	require.NoError(tb, err, "error creating versioned store client")
