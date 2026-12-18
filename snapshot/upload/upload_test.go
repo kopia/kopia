@@ -131,6 +131,38 @@ func newUploadTestHarness(ctx context.Context, t *testing.T) *uploadTestHarness 
 	return th
 }
 
+func TestUploadNonUTF8Names(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	source := mockfs.NewDirectory()
+	names := []string{"\xfe", "\xff", "\ufffd"}
+
+	for _, name := range names {
+		source.AddFile(name, []byte(name), defaultPermissions)
+	}
+
+	man, err := NewUploader(env.RepositoryWriter).Upload(ctx, source, nil, snapshot.SourceInfo{})
+	require.NoError(t, err)
+
+	root := snapshotfs.DirectoryEntry(env.RepositoryWriter, man.RootObjectID(), nil)
+	defer root.Close()
+
+	for _, name := range names {
+		child, err := root.Child(ctx, name)
+		require.NoError(t, err, "looking up %q", name)
+
+		file, ok := child.(fs.File)
+		require.True(t, ok)
+
+		r, err := file.Open(ctx)
+		require.NoError(t, err)
+
+		data, err := io.ReadAll(r)
+		require.NoError(t, r.Close())
+		require.NoError(t, err)
+		require.Equal(t, []byte(name), data)
+	}
+}
+
 //nolint:gocyclo
 func TestUpload(t *testing.T) {
 	t.Parallel()
