@@ -10,8 +10,8 @@ import (
 	"io"
 	"os"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	drive "google.golang.org/api/drive/v3"
 
@@ -45,7 +45,7 @@ func TestGDriveStorage(t *testing.T) {
 	// use context that gets canceled after opening storage to ensure it's not used beyond New().
 	newctx, cancel := context.WithCancel(ctx)
 	opt := mustGetOptionsOrSkip(t)
-	testOpt := createTestFolderOrSkip(newctx, t, opt, uuid.NewString())
+	testOpt := createTestFolderOrSkip(newctx, t, opt, uuid.New().String())
 	st, err := gdrive.New(newctx, testOpt, false)
 
 	cancel()

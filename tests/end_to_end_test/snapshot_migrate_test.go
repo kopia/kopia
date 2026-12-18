@@ -4,8 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/cli"
@@ -38,7 +38,7 @@ func (s *formatSpecificTestSuite) TestSnapshotMigrate(t *testing.T) {
 	compressibleDir := testutil.TempDirectory(t)
 
 	for range 10 {
-		require.NoError(t, writeCompressibleFile(filepath.Join(compressibleDir, uuid.NewString())))
+		require.NoError(t, writeCompressibleFile(filepath.Join(compressibleDir, uuid.New().String())))
 	}
 
 	e.RunAndExpectSuccess(t, "snapshot", "create", compressibleDir)
@@ -115,7 +115,7 @@ func writeCompressibleFile(fname string) error {
 
 	// 1000 x 64000
 	for range 1000 {
-		val := uuid.NewString()
+		val := uuid.New().String()
 
 		for range 100 {
 			if _, err := f.WriteString(val); err != nil {

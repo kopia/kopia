@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/internal/apiclient"
@@ -201,11 +201,11 @@ func TestRestoreSnapshots(t *testing.T) {
 			},
 			{
 				Root:    string(id11),
-				ZipFile: "/no/such/directory/" + uuid.NewString() + "/test1.zip",
+				ZipFile: "/no/such/directory/" + uuid.New().String() + "/test1.zip",
 			},
 			{
 				Root:    string(id11),
-				TarFile: "/no/such/directory/" + uuid.NewString() + "/test1.tar",
+				TarFile: "/no/such/directory/" + uuid.New().String() + "/test1.tar",
 			},
 		}
 

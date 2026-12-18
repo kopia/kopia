@@ -761,8 +761,9 @@ func (r *grpcRepositoryClient) doWriteAsync(ctx context.Context, contentID conte
 	// for small contents we skip the check, since the server-side existence
 	// check is fast and we avoid double round trip.
 	if len(data) >= writeContentCheckExistenceAboveSize {
-		if _, err := r.ContentInfo(ctx, contentID); err == nil {
-			// content already exists
+		if ci, err := r.ContentInfo(ctx, contentID); err == nil && !ci.Deleted {
+			// Content already exists and is not marked deleted.
+			// Deleted contents should be rewritten so they are referenced.
 			return nil
 		}
 	}
@@ -802,7 +803,10 @@ func (r *grpcRepositoryClient) WriteContent(ctx context.Context, data gather.Byt
 	}
 
 	if r.recent.exists(contentID) {
-		return contentID, nil
+		// Deleted contents must be rewritten
+		if ci, err := r.ContentInfo(ctx, contentID); err == nil && !ci.Deleted {
+			return contentID, nil
+		}
 	}
 
 	// clone so that caller can reuse the buffer
