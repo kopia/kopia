@@ -76,7 +76,15 @@ type grpcRepositoryClient struct {
 	// +checklocks:innerSessionMutex
 	innerSessionAttemptCount int
 
+	asyncWritesMutex sync.Mutex
+
+	// +checklocks:asyncWritesMutex
 	asyncWritesWG *errgroup.Group
+
+	asyncFlushMutex sync.Mutex
+
+	// +checklocks:asyncFlushMutex
+	asyncWriteErr error
 
 	*immutableServerRepositoryParameters
 
@@ -537,8 +545,27 @@ func (r *grpcRepositoryClient) Refresh(_ context.Context) error {
 	return nil
 }
 
+// waitForAsyncWrites waits for writes registered before the group swap.
+// Serialize waiters so a later flush cannot skip an earlier batch.
+func (r *grpcRepositoryClient) waitForAsyncWrites() error {
+	r.asyncFlushMutex.Lock()
+	defer r.asyncFlushMutex.Unlock()
+
+	r.asyncWritesMutex.Lock()
+	pending := r.asyncWritesWG
+	r.asyncWritesWG = new(errgroup.Group)
+	r.asyncWritesMutex.Unlock()
+
+	// Preserve the first asynchronous write error for the writer's lifetime.
+	if err := pending.Wait(); err != nil && r.asyncWriteErr == nil {
+		r.asyncWriteErr = err
+	}
+
+	return r.asyncWriteErr
+}
+
 func (r *grpcRepositoryClient) Flush(ctx context.Context) error {
-	if err := r.asyncWritesWG.Wait(); err != nil {
+	if err := r.waitForAsyncWrites(); err != nil {
 		return errors.Wrap(err, "error waiting for async writes")
 	}
 
@@ -771,7 +798,11 @@ func (r *grpcRepositoryClient) doWriteAsync(ctx context.Context, contentID conte
 	r.opt.OnUpload(int64(len(data)))
 
 	if _, err := inSessionWithoutRetry(ctx, r, func(ctx context.Context, sess *grpcInnerSession) (content.ID, error) {
+		r.asyncWritesMutex.Lock()
+		defer r.asyncWritesMutex.Unlock()
+
 		sess.writeContentAsyncAndVerify(ctx, contentID, data, prefix, comp, r.asyncWritesWG)
+
 		return contentID, nil
 	}); err != nil {
 		return err
