@@ -134,8 +134,10 @@ function showRepoWindow(repositoryID) {
   repositoryWindows[repositoryID] = repositoryWindow;
   repoIDForWebContents[webContentsID] = repositoryID;
 
+  let retryTimer = null;
+
   const loadRepositoryWindow = () => {
-    if (!repositoryWindows[repositoryID]) {
+    if (!repositoryWindow) {
       return;
     }
 
@@ -146,23 +148,35 @@ function showRepoWindow(repositoryID) {
       return;
     }
 
-    repositoryWindows[repositoryID].loadURL(
-      serverAddress + "/?ts=" + new Date().valueOf(),
-    );
+    repositoryWindow.loadURL(serverAddress + "/?ts=" + new Date().valueOf());
   };
 
   // Failed to load the content, retry
-  repositoryWindow.webContents.on("did-fail-load", () => {
-    log.error("failed to load content");
+  repositoryWindow.webContents.on(
+    "did-fail-load",
+    (_event, _code, _reason, _url, isMainFrame) => {
+      if (!isMainFrame) {
+        return;
+      }
 
-    // schedule another attempt in 0.5s
-    if (repositoryWindows[repositoryID]) {
-      setTimeout(() => {
-        log.info("reloading");
-        loadRepositoryWindow();
-      }, 500);
-    }
-  });
+      log.error("failed to load content");
+
+      // Clear any pending retry before scheduling a new one
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+
+      // schedule another attempt in 0.5s
+      if (repositoryWindow) {
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          log.info("reloading");
+          loadRepositoryWindow();
+        }, 500);
+      }
+    },
+  );
 
   loadRepositoryWindow();
   updateDockIcon();
@@ -186,6 +200,12 @@ function showRepoWindow(repositoryID) {
    * Delete references to the repository window
    */
   repositoryWindow.on("closed", function () {
+    // Clear any pending retry timer
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+
     // Delete the reference to the window
     repositoryWindow = null;
     delete repositoryWindows[repositoryID];
