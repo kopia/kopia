@@ -2,7 +2,6 @@ package maintenance
 
 import (
 	"context"
-	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/kopia/kopia/internal/blobparam"
 	"github.com/kopia/kopia/internal/contentlog"
 	"github.com/kopia/kopia/internal/contentlog/logparam"
+	"github.com/kopia/kopia/internal/defaults"
 	"github.com/kopia/kopia/internal/impossible"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
@@ -60,7 +60,7 @@ func extendBlobRetentionTime(ctx context.Context, rep repo.DirectRepositoryWrite
 	)
 
 	if opt.Parallel == 0 {
-		opt.Parallel = runtime.NumCPU() * parallelBlobRetainCPUMultiplier
+		opt.Parallel = defaults.Parallelism() * parallelBlobRetainCPUMultiplier
 	}
 
 	// start goroutines to extend blob retention as they come.

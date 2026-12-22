@@ -8,6 +8,7 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/kopia/kopia/internal/defaults"
 	"github.com/kopia/kopia/internal/envflag"
 )
 
@@ -30,14 +31,14 @@ var (
 	typicalContiguousAllocator = &chunkAllocator{
 		name:            "mid-size contiguous",
 		chunkSize:       8<<20 + 128, //nolint:mnd
-		maxFreeListSize: runtime.NumCPU(),
+		maxFreeListSize: defaults.Parallelism(),
 	}
 
 	// maxContiguousAllocator is used for short-term buffers for encryption.
 	maxContiguousAllocator = &chunkAllocator{
 		name:            "contiguous",
 		chunkSize:       16<<20 + 128, //nolint:mnd
-		maxFreeListSize: runtime.NumCPU(),
+		maxFreeListSize: defaults.Parallelism(),
 	}
 )
 

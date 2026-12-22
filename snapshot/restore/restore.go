@@ -5,13 +5,13 @@ import (
 	"context"
 	"os"
 	"path"
-	"runtime"
 	"strings"
 	"sync/atomic"
 
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/fs"
+	"github.com/kopia/kopia/internal/defaults"
 	"github.com/kopia/kopia/internal/parallelwork"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/logging"
@@ -139,7 +139,7 @@ func Entry(ctx context.Context, rep repo.Repository, output Output, rootEntry fs
 
 	numWorkers := options.Parallel
 	if numWorkers == 0 {
-		numWorkers = runtime.NumCPU()
+		numWorkers = defaults.Parallelism()
 	}
 
 	if !output.Parallelizable() {
