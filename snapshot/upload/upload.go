@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"sync/atomic"
 	"time"
 	"uuid"
@@ -24,6 +23,7 @@ import (
 	"github.com/kopia/kopia/fs/ignorefs"
 	"github.com/kopia/kopia/internal/contentlog"
 	"github.com/kopia/kopia/internal/contentlog/logparam"
+	"github.com/kopia/kopia/internal/defaults"
 	"github.com/kopia/kopia/internal/iocopy"
 	"github.com/kopia/kopia/internal/timetrack"
 	"github.com/kopia/kopia/internal/workshare"
@@ -774,8 +774,7 @@ func (u *Uploader) effectiveParallelFileReads(pol *policy.Policy) int {
 		return p
 	}
 
-	// use policy setting or number of CPUs.
-	maxParallelism := pol.UploadPolicy.MaxParallelFileReads.OrDefault(runtime.NumCPU())
+	maxParallelism := pol.UploadPolicy.MaxParallelFileReads.OrDefault(defaults.Parallelism())
 	if p < 1 || p > maxParallelism {
 		return maxParallelism
 	}

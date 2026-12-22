@@ -2,7 +2,6 @@ package maintenance
 
 import (
 	"context"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +12,7 @@ import (
 	"github.com/kopia/kopia/internal/contentlog"
 	"github.com/kopia/kopia/internal/contentlog/logparam"
 	"github.com/kopia/kopia/internal/contentparam"
+	"github.com/kopia/kopia/internal/defaults"
 	"github.com/kopia/kopia/internal/envflag"
 	"github.com/kopia/kopia/internal/stats"
 	"github.com/kopia/kopia/repo"
@@ -69,7 +69,7 @@ func RewriteContents(ctx context.Context, rep repo.DirectRepositoryWriter, opt *
 	)
 
 	if opt.Parallel == 0 {
-		opt.Parallel = runtime.NumCPU() * parallelContentRewritesCPUMultiplier
+		opt.Parallel = defaults.Parallelism() * parallelContentRewritesCPUMultiplier
 	}
 
 	var wg sync.WaitGroup

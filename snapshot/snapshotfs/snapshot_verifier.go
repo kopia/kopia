@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"math/rand"
-	"runtime"
 	"sync"
 	"time"
 
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/fs"
+	"github.com/kopia/kopia/internal/defaults"
 	"github.com/kopia/kopia/internal/iocopy"
 	"github.com/kopia/kopia/internal/timetrack"
 	"github.com/kopia/kopia/internal/units"
@@ -317,7 +317,7 @@ func (v *Verifier) InParallel(ctx context.Context, enqueue func(tw *TreeWalker) 
 // NewVerifier creates a verifier.
 func NewVerifier(_ context.Context, rep repo.Repository, opts VerifierOptions) *Verifier {
 	if opts.Parallelism == 0 {
-		opts.Parallelism = runtime.NumCPU()
+		opts.Parallelism = defaults.Parallelism()
 	}
 
 	if opts.FileQueueLength == 0 {

@@ -66,7 +66,7 @@ var (
 
 	defaultUploadPolicy = UploadPolicy{
 		MaxParallelSnapshots: newOptionalInt(1),
-		MaxParallelFileReads: nil, // defaults to runtime.NumCPUs()
+		MaxParallelFileReads: nil,
 
 		// upload large files in chunks of 2 GiB
 		ParallelUploadAboveSize: newOptionalInt64(2 << 30), //nolint:mnd
