@@ -3,11 +3,11 @@ package cli
 import (
 	"context"
 	"fmt"
-	"runtime"
 
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/fs"
+	"github.com/kopia/kopia/internal/defaults"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
 	"github.com/kopia/kopia/repo/manifest"
@@ -33,7 +33,7 @@ type commandSnapshotVerify struct {
 }
 
 func (c *commandSnapshotVerify) setup(svc appServices, parent commandParent) {
-	c.fileParallelism = runtime.NumCPU()
+	c.fileParallelism = defaults.Parallelism()
 
 	cmd := parent.Command("verify", "Verify the contents of stored snapshot")
 	cmd.Arg("snapshot-ids", "snapshot IDs to verify").StringsVar(&c.verifyCommandSnapshotIDs)

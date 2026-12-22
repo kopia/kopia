@@ -6,11 +6,11 @@ import (
 	"crypto/sha1"
 	"encoding/json"
 	"path"
-	"runtime"
 
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/internal/bigmap"
+	"github.com/kopia/kopia/internal/defaults"
 	"github.com/kopia/kopia/internal/impossible"
 	"github.com/kopia/kopia/internal/workshare"
 	"github.com/kopia/kopia/repo"
@@ -325,7 +325,7 @@ func RewriteRemove(ctx context.Context, parentPath string, entry *snapshot.DirEn
 // NewDirRewriter creates a new directory rewriter.
 func NewDirRewriter(ctx context.Context, rep repo.RepositoryWriter, opts DirRewriterOptions) (*DirRewriter, error) {
 	if opts.Parallel == 0 {
-		opts.Parallel = runtime.NumCPU()
+		opts.Parallel = defaults.Parallelism()
 	}
 
 	if opts.OnDirectoryReadFailure == nil {
