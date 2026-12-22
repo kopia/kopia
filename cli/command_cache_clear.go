@@ -7,7 +7,7 @@ import (
 
 	"github.com/pkg/errors"
 
-	"github.com/kopia/kopia/internal/cache"
+	"github.com/kopia/kopia/internal/cachedir"
 	"github.com/kopia/kopia/internal/retry"
 	"github.com/kopia/kopia/repo"
 )
@@ -46,21 +46,121 @@ func (c *commandCacheClear) run(ctx context.Context, rep repo.Repository) error 
 		return clearCacheDirectory(ctx, d)
 	}
 
-	return clearCacheDirectory(ctx, filepath.Join(d, c.partial))
+	return clearCacheSubdirectory(ctx, filepath.Join(d, c.partial))
 }
 
+// clearCacheDirectory removes cached files from the cache root directory while
+// preserving top-level cache subdirectories (e.g. contents, metadata, indexes,
+// own-writes, blob-list, index-blobs, server-contents) and CACHEDIR.TAG so
+// active filesystem.Storage instances do not fail with ErrTopLevelDirectoryNotFound.
 func clearCacheDirectory(ctx context.Context, d string) error {
 	log(ctx).Infof("Clearing cache directory: %v.", d)
 
-	err := retry.WithExponentialBackoffNoValue(ctx, "delete cache", func() error {
-		return os.RemoveAll(d)
-	}, retry.Always)
-	if err != nil {
-		return errors.Wrap(err, "error removing cache directory")
+	entries, err := os.ReadDir(d)
+	if os.IsNotExist(err) {
+		return nil
 	}
 
-	if err := os.MkdirAll(d, cache.DirMode); err != nil {
-		return errors.Wrap(err, "error creating cache directory")
+	if err != nil {
+		return errors.Wrap(err, "error reading cache directory")
+	}
+
+	for _, ent := range entries {
+		p := filepath.Join(d, ent.Name())
+
+		if ent.IsDir() {
+			if err := clearDirectoryContents(ctx, p); err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		if ent.Name() == cachedir.CacheDirMarkerFile {
+			continue
+		}
+
+		if err := removeFileWithRetry(ctx, p); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// clearCacheSubdirectory removes all cached contents inside a cache subdirectory
+// while keeping the subdirectory itself in place.
+func clearCacheSubdirectory(ctx context.Context, d string) error {
+	log(ctx).Infof("Clearing cache directory: %v.", d)
+
+	return clearDirectoryContents(ctx, d)
+}
+
+func clearDirectoryContents(ctx context.Context, d string) error {
+	entries, err := os.ReadDir(d)
+	if os.IsNotExist(err) {
+		return nil
+	}
+
+	if err != nil {
+		return errors.Wrap(err, "error reading cache directory")
+	}
+
+	for _, ent := range entries {
+		p := filepath.Join(d, ent.Name())
+
+		if ent.IsDir() {
+			if err := clearDirectoryContents(ctx, p); err != nil {
+				return err
+			}
+
+			if err := removeEmptyDirWithRetry(ctx, p); err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		if err := removeFileWithRetry(ctx, p); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func removeFileWithRetry(ctx context.Context, p string) error {
+	err := retry.WithExponentialBackoffNoValue(ctx, "delete cache", func() error {
+		if rmErr := os.Remove(p); rmErr != nil && !os.IsNotExist(rmErr) {
+			return errors.Wrap(rmErr, "error removing file")
+		}
+
+		return nil
+	}, retry.Always)
+	if err != nil {
+		return errors.Wrap(err, "error removing cache file")
+	}
+
+	return nil
+}
+
+func removeEmptyDirWithRetry(ctx context.Context, p string) error {
+	err := retry.WithExponentialBackoffNoValue(ctx, "delete cache", func() error {
+		rmErr := os.Remove(p)
+		if rmErr == nil || os.IsNotExist(rmErr) {
+			return nil
+		}
+
+		// If a concurrent writer created new entries inside this shard directory,
+		// leave the directory in place instead of failing.
+		if entries, readErr := os.ReadDir(p); readErr == nil && len(entries) > 0 {
+			return nil
+		}
+
+		return errors.Wrap(rmErr, "error removing directory")
+	}, retry.Always)
+	if err != nil {
+		return errors.Wrap(err, "error removing cache subdirectory")
 	}
 
 	return nil
