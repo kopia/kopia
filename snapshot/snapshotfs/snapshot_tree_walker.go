@@ -3,13 +3,13 @@ package snapshotfs
 import (
 	"context"
 	"path"
-	"runtime"
 	"sync"
 
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/fs"
 	"github.com/kopia/kopia/internal/bigmap"
+	"github.com/kopia/kopia/internal/defaults"
 	"github.com/kopia/kopia/internal/workshare"
 	"github.com/kopia/kopia/repo/object"
 )
@@ -188,7 +188,7 @@ type TreeWalkerOptions struct {
 // NewTreeWalker creates new tree walker.
 func NewTreeWalker(ctx context.Context, options TreeWalkerOptions) (*TreeWalker, error) {
 	if options.Parallelism <= 0 {
-		options.Parallelism = runtime.NumCPU() * walkersPerCPU
+		options.Parallelism = defaults.Parallelism() * walkersPerCPU
 	}
 
 	if options.MaxErrors == 0 {

@@ -5,12 +5,12 @@ import (
 	"hash/fnv"
 	"io"
 	"maps"
-	"runtime"
 	"sort"
 	"sync"
 
 	"github.com/pkg/errors"
 
+	"github.com/kopia/kopia/internal/defaults"
 	"github.com/kopia/kopia/internal/gather"
 )
 
@@ -73,7 +73,7 @@ func (b Builder) sortedContents() []*Info {
 	// this is much faster than sorting one giant list.
 	var wg sync.WaitGroup
 
-	numWorkers := runtime.NumCPU()
+	numWorkers := defaults.Parallelism()
 	for worker := range numWorkers {
 		wg.Go(func() {
 			for i := range buckets {
