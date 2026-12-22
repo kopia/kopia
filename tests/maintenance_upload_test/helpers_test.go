@@ -161,10 +161,10 @@ func (s *scenario) openRepository(t *testing.T, c connection) repo.Repository {
 	return rep
 }
 
-func (s *scenario) closeRepository(tb testing.TB, rep repo.Repository) {
+func (s *scenario) closeRepository(ctx context.Context, tb testing.TB, rep repo.Repository) {
 	tb.Helper()
 
-	require.NoError(tb, rep.Close(testContext(tb)))
+	require.NoError(tb, rep.Close(ctx))
 	s.openRepositories.Add(-1)
 }
 
@@ -173,7 +173,7 @@ func (s *scenario) directSession(t *testing.T, purpose string, fn func(ctx conte
 	t.Helper()
 
 	rep := s.openRepository(t, direct)
-	defer s.closeRepository(t, rep)
+	defer s.closeRepository(testContext(t), t, rep)
 
 	return repo.DirectWriteSession(testContext(t), testutil.EnsureType[repo.DirectRepository](t, rep),
 		repo.WriteSessionOptions{Purpose: purpose}, fn)
@@ -208,7 +208,7 @@ func (s *scenario) openUpload(t *testing.T, c connection) *pendingUpload {
 
 	ctx, w, err := rep.NewWriter(testContext(t), repo.WriteSessionOptions{Purpose: "upload"})
 	if err != nil {
-		s.closeRepository(t, rep)
+		s.closeRepository(testContext(t), t, rep)
 	}
 
 	require.NoError(t, err)
@@ -227,7 +227,7 @@ func (s *scenario) closeUpload(ctx context.Context, tb testing.TB, u *pendingUpl
 	tb.Helper()
 
 	u.closeOnce.Do(func() {
-		defer s.closeRepository(tb, u.rep)
+		defer s.closeRepository(ctx, tb, u.rep)
 
 		require.NoError(tb, u.w.Close(ctx))
 	})
@@ -312,7 +312,7 @@ func (s *scenario) readThenWriteContent(t *testing.T, c connection, id content.I
 	t.Helper()
 
 	rep := s.openRepository(t, c)
-	defer s.closeRepository(t, rep)
+	defer s.closeRepository(testContext(t), t, rep)
 
 	ctx, w, err := rep.NewWriter(testContext(t), repo.WriteSessionOptions{Purpose: "write content again"})
 	require.NoError(t, err)
