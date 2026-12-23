@@ -15,6 +15,7 @@ type S struct {
 	InnerPtr      *Q
 	InnerIf       any
 	InnerStruct   Q
+	IntPtr        *int
 	NilPtr        *Q
 	NilIf         any
 }
@@ -25,6 +26,8 @@ type Q struct {
 }
 
 func TestScrubber(t *testing.T) {
+	number := 42
+
 	input := &S{
 		SomePassword1: "foo",
 		NonPassword:   "bar",
@@ -40,6 +43,7 @@ func TestScrubber(t *testing.T) {
 			SomePassword1: "foo",
 			NonPassword:   "bar",
 		},
+		IntPtr: &number,
 		NilPtr: nil,
 		NilIf:  nil,
 	}
@@ -59,6 +63,7 @@ func TestScrubber(t *testing.T) {
 			SomePassword1: "***",
 			NonPassword:   "bar",
 		},
+		IntPtr: &number,
 		NilPtr: nil,
 		NilIf:  nil,
 	}
