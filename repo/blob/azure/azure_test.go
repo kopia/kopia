@@ -75,3 +75,58 @@ func TestLockedConstValue(t *testing.T) {
 	require.EqualValuesf(t, blob.Locked, azblobblob.ImmutabilityPolicySettingLocked,
 		"blob.Locked const must match Azure's equivalent ImmutabilityPolicySettingLocked")
 }
+
+// newStorageWithoutBlobList returns storage backed by a server that answers
+// list requests with a successful response that has no list of blobs, as a
+// queue or table endpoint does.
+func newStorageWithoutBlobList(t *testing.T) *azStorage {
+	t.Helper()
+
+	handler := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?><EnumerationResults></EnumerationResults>`))
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(handler))
+	t.Cleanup(server.Close)
+
+	opt := &Options{
+		Container:      "testContainer",
+		StorageAccount: "testAccount",
+		StorageKey:     base64.StdEncoding.EncodeToString([]byte("testKey")),
+		DoNotUseTLS:    true,
+	}
+
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	client, err := getAZService(opt, serverURL.Host)
+	require.NoError(t, err)
+
+	return &azStorage{
+		Options:   *opt,
+		container: opt.Container,
+		service:   client,
+	}
+}
+
+func TestListBlobs_ResponseWithoutBlobList(t *testing.T) {
+	ctx := testlogging.Context(t)
+	st := newStorageWithoutBlobList(t)
+
+	err := st.ListBlobs(ctx, "prefix", func(_ blob.Metadata) error {
+		return nil
+	})
+	require.ErrorIs(t, err, errNoBlobList)
+}
+
+func TestListBlobVersions_ResponseWithoutBlobList(t *testing.T) {
+	ctx := testlogging.Context(t)
+	st := &azPointInTimeStorage{azStorage: *newStorageWithoutBlobList(t)}
+
+	err := st.listBlobVersions(ctx, "prefix", func(_ versionMetadata) error {
+		return nil
+	})
+	require.ErrorIs(t, err, errNoBlobList)
+}
