@@ -27,6 +27,15 @@ const (
 type repositoryEntry struct {
 	metadata *snapshot.DirEntry
 	repo     repo.Repository
+
+	// set when the entry was opened by object ID alone, so its mode and times are made up.
+	attributesUnknown bool
+}
+
+// AttributesUnknown reports whether the mode, owner and times of the entry are placeholders.
+// Only the parent directory stores them, so they are unknown when opening an entry by object ID alone.
+func (e *repositoryEntry) AttributesUnknown() bool {
+	return e.attributesUnknown
 }
 
 func (e *repositoryEntry) IsDir() bool {
@@ -287,7 +296,10 @@ func DirectoryEntry(rep repo.Repository, objectID object.ID, dirSummary *fs.Dire
 		DirSummary:  dirSummary,
 	})
 
-	return d.(fs.Directory) //nolint:forcetypeassert
+	rd := d.(*repositoryDirectory) //nolint:forcetypeassert
+	rd.attributesUnknown = true
+
+	return rd
 }
 
 // SnapshotRoot returns fs.Entry representing the root of a snapshot.
@@ -338,7 +350,10 @@ func AutoDetectEntryFromObjectID(ctx context.Context, rep repo.Repository, oid o
 		FileSize:    fileSize,
 	})
 
-	return f
+	rf := f.(*repositoryFile) //nolint:forcetypeassert
+	rf.attributesUnknown = true
+
+	return rf
 }
 
 // IsDirectoryID determines whether given object ID represents a directory.
