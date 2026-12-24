@@ -245,11 +245,10 @@ func (c *observabilityFlags) maybeStartTraceExporter(ctx context.Context) error 
 	// Create the OTLP exporter.
 	se := otlptracegrpc.NewUnstarted()
 
-	r := resource.NewWithAttributes(
-		semconv.SchemaURL,
-		semconv.ServiceNameKey.String("kopia"),
-		semconv.ServiceVersionKey.String(repo.BuildVersion),
-	)
+	r, err := newTraceResource(ctx)
+	if err != nil {
+		return err
+	}
 
 	tp := trace.NewTracerProvider(
 		trace.WithBatcher(se),
@@ -265,6 +264,27 @@ func (c *observabilityFlags) maybeStartTraceExporter(ctx context.Context) error 
 	c.traceProvider = tp
 
 	return nil
+}
+
+func newTraceResource(ctx context.Context) (*resource.Resource, error) {
+	r, err := resource.New(ctx,
+		resource.WithSchemaURL(semconv.SchemaURL),
+		resource.WithAttributes(
+			semconv.ServiceNameKey.String("kopia"),
+			semconv.ServiceVersionKey.String(repo.BuildVersion),
+		),
+		resource.WithFromEnv(),
+	)
+	if errors.Is(err, resource.ErrPartialResource) {
+		log(ctx).Warnf("ignoring invalid OTLP resource attributes: %v", err)
+		return r, nil
+	}
+
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to create OTLP trace resource")
+	}
+
+	return r, nil
 }
 
 func (c *observabilityFlags) stop(ctx context.Context) {
