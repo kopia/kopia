@@ -8,6 +8,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/internal/clock"
+	"github.com/kopia/kopia/internal/timetrack"
 	"github.com/kopia/kopia/notification"
 	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/notification/notifytemplate"
@@ -30,6 +31,10 @@ type srvMaintenance struct {
 	cachedNextMaintenanceTime time.Time
 	//+checklocks:mu
 	nextMaintenanceNoEarlierThan time.Time
+	//+checklocks:mu
+	lastRunEndTime time.Time
+	//+checklocks:mu
+	lastRunFailed bool
 }
 
 type maintenanceManagerServerInterface interface {
@@ -73,6 +78,31 @@ func (s *srvMaintenance) afterFailedRun() {
 
 	// make sure we don't run maintenance too often
 	s.nextMaintenanceNoEarlierThan = clock.Now().Add(s.minMaintenanceInterval)
+}
+
+func (s *srvMaintenance) setLastRunResult(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.lastRunEndTime = clock.Now()
+	s.lastRunFailed = err != nil
+}
+
+type maintenanceMetrics struct {
+	nextMaintenanceTime time.Time
+	lastRunEndTime      time.Time
+	lastRunFailed       bool
+}
+
+func (s *srvMaintenance) metricsSnapshot() maintenanceMetrics {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return maintenanceMetrics{
+		nextMaintenanceTime: s.cachedNextMaintenanceTime,
+		lastRunEndTime:      s.lastRunEndTime,
+		lastRunFailed:       s.lastRunFailed,
+	}
 }
 
 func (s *srvMaintenance) refresh(ctx context.Context, notify bool) {
@@ -163,8 +193,13 @@ func maybeStartMaintenanceManager(
 				m.beforeRun()
 
 				t0 := clock.Now()
+				timer := timetrack.StartTimer()
 
-				if err := srv.runMaintenanceTask(mctx, dr); err != nil {
+				err := srv.runMaintenanceTask(mctx, dr)
+				m.setLastRunResult(err)
+				recordMaintenanceRun(timer.Elapsed(), err)
+
+				if err != nil {
 					userLog(ctx).Debugw("maintenance task failed", "err", err)
 					m.afterFailedRun()
 
