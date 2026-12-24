@@ -121,6 +121,8 @@ func (s *sftpImpl) GetBlobFromPath(ctx context.Context, dirPath, fullPath string
 
 	//nolint:wrapcheck
 	return s.rec.UsingConnectionNoResult(ctx, "GetBlobFromPath", func(conn connection.Connection) error {
+		output.Reset()
+
 		r, err := sftpClientFromConnection(conn).Open(fullPath)
 		if isNotExist(err) {
 			return blob.ErrBlobNotFound
@@ -134,8 +136,6 @@ func (s *sftpImpl) GetBlobFromPath(ctx context.Context, dirPath, fullPath string
 
 		if length < 0 {
 			// read entire blob
-			output.Reset()
-
 			//nolint:wrapcheck
 			return iocopy.JustCopy(output, r)
 		}
