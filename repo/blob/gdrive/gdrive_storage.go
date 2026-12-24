@@ -267,7 +267,7 @@ func (gdrive *gdriveStorage) ListBlobs(ctx context.Context, prefix blob.ID, call
 			gdrive.fileIDCache.BlindPut(blobID, file.Id)
 
 			if !matchesPrefix(blobID, prefix) {
-				return nil
+				continue
 			}
 
 			// Mark blob as visited.
