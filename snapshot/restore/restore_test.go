@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/internal/mockfs"
+	"github.com/kopia/kopia/internal/parallelwork"
 )
 
 func TestValidateEntryName(t *testing.T) {
@@ -19,6 +20,59 @@ func TestValidateEntryName(t *testing.T) {
 
 	for _, name := range []string{"", ".", "..", "sub/file", "../escaped", "a/../b", "/abs", string(os.PathSeparator) + "x"} {
 		require.Error(t, validateEntryName(name), name)
+	}
+
+	require.NoError(t, validateEntryName("\xff"))
+}
+
+func TestRestoreNonUTF8NamesOnWindows(t *testing.T) {
+	ctx := t.Context()
+	root := mockfs.NewDirectory()
+	root.AddFile("\xff", []byte("invalid"), 0o644)
+	root.AddFile("good", []byte("valid"), 0o644)
+
+	out := &FilesystemOutput{
+		TargetPath:           t.TempDir(),
+		OverwriteDirectories: true,
+		OverwriteFiles:       true,
+		SkipOwners:           true,
+		SkipPermissions:      true,
+		SkipTimes:            true,
+	}
+	require.NoError(t, out.Init(ctx))
+
+	// A file restored by an older reader may have the replacement name.
+	existing := filepath.Join(out.TargetPath, "\ufffd")
+	require.NoError(t, os.WriteFile(existing, []byte("existing"), 0o600))
+
+	c := copier{output: out, q: parallelwork.NewQueue(), windows: true, deleteExtra: true}
+	done := false
+	finish := func() error {
+		done = true
+		return nil
+	}
+
+	require.ErrorContains(t, c.copyDirectory(ctx, root, "", 0, math.MaxInt32, finish), "invalid UTF-8")
+	require.FileExists(t, existing)
+
+	c.ignoreErrors = true
+	require.NoError(t, c.copyDirectory(ctx, root, "", 0, math.MaxInt32, finish))
+	require.NoError(t, c.q.Process(ctx, 1))
+	require.True(t, done)
+	require.EqualValues(t, 1, c.stats.IgnoredErrorCount.Load())
+	require.EqualValues(t, 1, c.stats.RestoredFileCount.Load())
+
+	for name, want := range map[string]string{"good": "valid", "\ufffd": "existing"} {
+		data, err := os.ReadFile(filepath.Join(out.TargetPath, name))
+		require.NoError(t, err)
+		require.Equal(t, want, string(data))
+	}
+}
+
+func TestNonUTF8NamesInArchives(t *testing.T) {
+	for _, out := range []Output{&ZipOutput{}, &TarOutput{}} {
+		c := copier{output: out, windows: true}
+		require.False(t, c.unsupportedName("\xff"))
 	}
 }
 
