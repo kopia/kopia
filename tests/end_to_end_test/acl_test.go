@@ -2,6 +2,7 @@ package endtoend_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -194,4 +195,38 @@ func TestACL(t *testing.T) {
 		"--override-hostname", "wonderland",
 		"--password", "new-password",
 	)
+}
+
+// Re-running "server acl enable" on a repository that still carries the
+// pre-split legacy "own policies" default rule migrates just that rule to
+// the split user/path rules, preserving custom ACL entries, instead of
+// refusing with "ACLs already enabled" or requiring --reset.
+func TestACLEnable_MigratesLegacyOwnPolicyRule(t *testing.T) {
+	t.Parallel()
+
+	env := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, testenv.NewInProcRunner(t))
+	defer env.RunAndExpectSuccess(t, "repo", "disconnect")
+
+	env.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", env.RepoDir, "--override-hostname=foo", "--override-username=foo")
+
+	// Seed the legacy default rule (no policyType) as installed by older
+	// versions, plus a custom entry that must survive the migration.
+	env.RunAndExpectSuccess(t, "server", "acl", "add", "--user", "*@*", "--target", "type=policy,username=OWN_USER,hostname=OWN_HOST", "--access=FULL")
+	env.RunAndExpectSuccess(t, "server", "acl", "add", "--user", "foo@bar", "--target", "type=snapshot", "--access=READ")
+	require.Len(t, env.RunAndExpectSuccess(t, "server", "acl", "list"), 2)
+
+	env.RunAndExpectSuccess(t, "server", "acl", "enable")
+
+	lines := env.RunAndExpectSuccess(t, "server", "acl", "list")
+	require.Len(t, lines, 3, "legacy rule must be replaced by two split rules")
+
+	joined := strings.Join(lines, "\n")
+	require.Contains(t, joined, "policyType=user")
+	require.Contains(t, joined, "policyType=path")
+	require.Contains(t, joined, "user:foo@bar access:READ target:type=snapshot")
+	require.NotContains(t, joined, "target:type=policy,hostname=OWN_HOST,username=OWN_USER")
+	require.NotContains(t, joined, "target:type=policy,username=OWN_USER,hostname=OWN_HOST")
+
+	// Nothing left to migrate: a further enable is refused as before.
+	env.RunAndExpectFailure(t, "server", "acl", "enable")
 }

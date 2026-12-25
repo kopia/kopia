@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,6 +11,9 @@ import (
 	"github.com/kopia/kopia/internal/auth"
 	"github.com/kopia/kopia/internal/repotesting"
 	"github.com/kopia/kopia/repo"
+	"github.com/kopia/kopia/repo/manifest"
+	"github.com/kopia/kopia/snapshot"
+	"github.com/kopia/kopia/snapshot/policy"
 )
 
 var globalPolicyLabels = map[string]string{
@@ -233,6 +237,90 @@ func TestManifestAuthorization_OwnIdentityLabelsDoNotGrantOtherTypes(t *testing.
 
 		check(t, auth.DefaultAuthorizer())
 	})
+}
+
+// Repositories seeded with the pre-split "own policies" default rule must
+// be migrated by MigrateLegacyDefaultACLs: the rule is replaced by the
+// split user/path rules, custom entries are preserved, and the migration
+// is idempotent.
+func TestMigrateLegacyDefaultACLs(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+
+	legacy := &acl.Entry{
+		User: "*@*",
+		Target: acl.TargetRule{
+			manifest.TypeLabelKey: policy.ManifestType,
+			policy.UsernameLabel:  acl.OwnUser,
+			policy.HostnameLabel:  acl.OwnHost,
+		},
+		Access: acl.AccessLevelFull,
+	}
+
+	custom := &acl.Entry{
+		User:   "foo@bar",
+		Target: acl.TargetRule{manifest.TypeLabelKey: snapshot.ManifestType},
+		Access: acl.AccessLevelRead,
+	}
+
+	require.NoError(t, acl.AddACL(ctx, env.RepositoryWriter, legacy, false))
+	require.NoError(t, acl.AddACL(ctx, env.RepositoryWriter, custom, false))
+
+	// The legacy rule grants FULL on a global policy labeled with the
+	// caller's own identity -- the vulnerability being migrated away.
+	a := auth.DefaultAuthorizer().Authorize(ctx, env.RepositoryWriter, "foo@bar")
+	verifyManifestAccessLevel(t, a, map[string]string{
+		"type": "policy", "policyType": "global", "username": "foo", "hostname": "bar",
+	}, auth.AccessLevelFull)
+
+	migrated, err := auth.MigrateLegacyDefaultACLs(ctx, env.RepositoryWriter)
+	require.NoError(t, err)
+	require.True(t, migrated)
+
+	entries, err := acl.LoadEntries(ctx, env.RepositoryWriter, nil)
+	require.NoError(t, err)
+	require.Len(t, entries, 3, "legacy rule must be replaced by two split rules, custom entry preserved")
+
+	for _, e := range entries {
+		require.False(t, maps.Equal(e.Target, acl.TargetRule{
+			manifest.TypeLabelKey: policy.ManifestType,
+			policy.UsernameLabel:  acl.OwnUser,
+			policy.HostnameLabel:  acl.OwnHost,
+		}), "legacy own-policy rule must be gone")
+	}
+
+	// The split rules must be present for both user and path policies.
+	for _, pt := range []string{policy.PolicyTypeUser, policy.PolicyTypePath} {
+		want := acl.TargetRule{
+			manifest.TypeLabelKey:  policy.ManifestType,
+			policy.PolicyTypeLabel: pt,
+			policy.UsernameLabel:   acl.OwnUser,
+			policy.HostnameLabel:   acl.OwnHost,
+		}
+
+		found := false
+
+		for _, e := range entries {
+			if e.User == "*@*" && e.Access == acl.AccessLevelFull && maps.Equal(e.Target, want) {
+				found = true
+			}
+		}
+
+		require.True(t, found, "split rule for policyType %q missing", pt)
+	}
+
+	// Custom entry preserved, and the vulnerability is gone while own
+	// user/path policies remain writable. (No global-read default was
+	// seeded, so a global policy now grants nothing to foo@bar.)
+	a = auth.DefaultAuthorizer().Authorize(ctx, env.RepositoryWriter, "foo@bar")
+	verifyManifestAccessLevel(t, a, map[string]string{
+		"type": "policy", "policyType": "global", "username": "foo", "hostname": "bar",
+	}, auth.AccessLevelNone)
+	verifyManifestAccessLevel(t, a, fooAtBarPolicy, auth.AccessLevelFull)
+	verifyManifestAccessLevel(t, a, fooAtBarPathPolicy, auth.AccessLevelFull)
+
+	migrated, err = auth.MigrateLegacyDefaultACLs(ctx, env.RepositoryWriter)
+	require.NoError(t, err)
+	require.False(t, migrated, "migration must be a no-op once the legacy rule is gone")
 }
 
 func verifyManifestAccessLevel(t *testing.T, a auth.AuthorizationInfo, labels map[string]string, wantLevel auth.AccessLevel) {
