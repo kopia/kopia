@@ -224,8 +224,15 @@ func TestACLEnable_MigratesLegacyOwnPolicyRule(t *testing.T) {
 	require.Contains(t, joined, "policyType=user")
 	require.Contains(t, joined, "policyType=path")
 	require.Contains(t, joined, "user:foo@bar access:READ target:type=snapshot")
-	require.NotContains(t, joined, "target:type=policy,hostname=OWN_HOST,username=OWN_USER")
-	require.NotContains(t, joined, "target:type=policy,username=OWN_USER,hostname=OWN_HOST")
+
+	// No own-policy rule may remain without a policyType: TargetRule
+	// prints map entries in arbitrary order, so check each line rather
+	// than matching the legacy rule as a substring.
+	for _, line := range lines {
+		if strings.Contains(line, "username=OWN_USER") && strings.Contains(line, "hostname=OWN_HOST") {
+			require.Contains(t, line, "policyType=", "own-policy rule without policyType (legacy rule) remains: %s", line)
+		}
+	}
 
 	// Nothing left to migrate: a further enable is refused as before.
 	env.RunAndExpectFailure(t, "server", "acl", "enable")
