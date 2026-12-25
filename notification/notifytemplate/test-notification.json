@@ -1,0 +1,11 @@
+Subject: Test notification from Kopia at {{ .EventTime | formatTime }}
+
+{
+  "type": "test-notification",
+  "eventTime": "{{ .EventTime | formatTimeISO }}",
+  "hostname": {{ .Hostname | toJSON }},
+  "kopiaVersion": {{ .KopiaBuildVersion | toJSON }},
+  "kopiaBuildInfo": {{ .KopiaBuildInfo | toJSON }},
+  "kopiaRepo": {{ .KopiaRepo | toJSON }},
+  "message": "This is a test notification from Kopia."
+}

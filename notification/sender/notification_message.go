@@ -98,17 +98,22 @@ func (m Message) ToString() string {
 const (
 	FormatPlainText = "txt"
 	FormatHTML      = "html"
+	FormatJSON      = "json"
 )
 
 // ValidateMessageFormatAndSetDefault validates message the format and sets the default value if empty.
-func ValidateMessageFormatAndSetDefault(f *string, defaultValue string) error {
-	switch *f {
-	case FormatHTML, FormatPlainText:
-		// ok
+// When allowed is empty, plain text and HTML are accepted.
+func ValidateMessageFormatAndSetDefault(f *string, defaultValue string, allowed ...string) error {
+	if len(allowed) == 0 {
+		allowed = []string{FormatHTML, FormatPlainText}
+	}
+
+	switch {
+	case *f == "":
+		*f = defaultValue
 		return nil
 
-	case "":
-		*f = defaultValue
+	case slices.Contains(allowed, *f):
 		return nil
 
 	default:

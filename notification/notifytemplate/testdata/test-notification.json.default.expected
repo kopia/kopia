@@ -1,0 +1,11 @@
+Subject: Test notification from Kopia at Thu, 02 Jan 2020 03:04:05 +0000
+
+{
+  "type": "test-notification",
+  "eventTime": "2020-01-02T03:04:05Z",
+  "hostname": "some-host",
+  "kopiaVersion": "v0-unofficial",
+  "kopiaBuildInfo": "-(unknown_revision)",
+  "kopiaRepo": "",
+  "message": "This is a test notification from Kopia."
+}
