@@ -21,6 +21,7 @@ func (c *commandNotificationConfigureEmail) setup(svc appServices, parent comman
 	cmd.Flag("smtp-identity", "SMTP identity").StringVar(&c.opt.SMTPIdentity)
 	cmd.Flag("smtp-username", "SMTP username").StringVar(&c.opt.SMTPUsername)
 	cmd.Flag("smtp-password", "SMTP password").StringVar(&c.opt.SMTPPassword)
+	cmd.Flag("smtp-helo-hostname", "Hostname sent in SMTP EHLO/HELO (defaults to OS hostname)").StringVar(&c.opt.SMTPHeloHostname)
 	cmd.Flag("mail-from", "From address").StringVar(&c.opt.From)
 	cmd.Flag("mail-to", "To address").StringVar(&c.opt.To)
 	cmd.Flag("mail-cc", "CC address").StringVar(&c.opt.CC)
