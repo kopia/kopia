@@ -70,9 +70,26 @@ func (la legacyAuthorizationInfo) ManifestAccessLevel(labels map[string]string) 
 		}
 	}
 
-	// full access to policies/snapshots for the username@hostname
-	if labels[snapshot.UsernameLabel]+"@"+labels[snapshot.HostnameLabel] == la.usernameAtHostname {
-		return AccessLevelFull
+	// Full access only to manifests owned by this user: their snapshots
+	// and their own user/path policies. The manifest type (and, for
+	// policies, the policyType) must be checked explicitly: the labels
+	// are supplied by the client, so matching username/hostname alone
+	// would grant FULL on any type -- e.g. a type=acl entry, a user
+	// account, or a policyType=global/host policy labelled with the
+	// caller's own identity.
+	switch labels[manifest.TypeLabelKey] {
+	case snapshot.ManifestType:
+		if labels[snapshot.UsernameLabel]+"@"+labels[snapshot.HostnameLabel] == la.usernameAtHostname {
+			return AccessLevelFull
+		}
+
+	case policy.ManifestType:
+		switch labels[policy.PolicyTypeLabel] {
+		case policy.PolicyTypeUser, policy.PolicyTypePath:
+			if labels[snapshot.UsernameLabel]+"@"+labels[snapshot.HostnameLabel] == la.usernameAtHostname {
+				return AccessLevelFull
+			}
+		}
 	}
 
 	// no access otherwise

@@ -188,6 +188,53 @@ func verifyLegacyAuthorizer(ctx context.Context, t *testing.T, rep repo.Reposito
 	}
 }
 
+// Own username/hostname labels must only grant FULL on snapshots and
+// own user/path policies -- never on other manifest types (type=acl,
+// type=user) or on policyType=global/host policies. The labels are
+// supplied by the client, so a user must not be able to label such a
+// manifest with their own identity to gain write access to it.
+func TestManifestAuthorization_OwnIdentityLabelsDoNotGrantOtherTypes(t *testing.T) {
+	cases := []struct {
+		name   string
+		labels map[string]string
+		want   auth.AccessLevel
+	}{
+		{"acl labelled as own", map[string]string{"type": "acl", "username": "foo", "hostname": "bar"}, auth.AccessLevelNone},
+		{"user labelled as own", map[string]string{"type": "user", "username": "foo", "hostname": "bar"}, auth.AccessLevelNone},
+		{"global policy labelled as own", map[string]string{"type": "policy", "policyType": "global", "username": "foo", "hostname": "bar"}, auth.AccessLevelRead},
+		{"host policy labelled as own", map[string]string{"type": "policy", "policyType": "host", "username": "foo", "hostname": "bar"}, auth.AccessLevelRead},
+		{"own snapshot", fooAtBarSnapshot, auth.AccessLevelFull},
+		{"own user policy", fooAtBarPolicy, auth.AccessLevelFull},
+		{"own path policy", fooAtBarPathPolicy, auth.AccessLevelFull},
+	}
+
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+
+	check := func(t *testing.T, authorizer auth.Authorizer) {
+		t.Helper()
+
+		a := authorizer.Authorize(ctx, env.Repository, "foo@bar")
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				verifyManifestAccessLevel(t, a, tc.labels, tc.want)
+			})
+		}
+	}
+
+	t.Run("legacy", func(t *testing.T) {
+		check(t, auth.LegacyAuthorizer())
+	})
+
+	t.Run("default ACLs", func(t *testing.T) {
+		for _, e := range auth.DefaultACLs {
+			require.NoError(t, acl.AddACL(ctx, env.RepositoryWriter, e, false))
+		}
+
+		check(t, auth.DefaultAuthorizer())
+	})
+}
+
 func verifyManifestAccessLevel(t *testing.T, a auth.AuthorizationInfo, labels map[string]string, wantLevel auth.AccessLevel) {
 	t.Helper()
 

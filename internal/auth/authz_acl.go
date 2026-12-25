@@ -57,12 +57,27 @@ var DefaultACLs = []*acl.Entry{
 		Access: AccessLevelRead,
 	},
 	{
-		// username@hostname has full access to their own policies
+		// username@hostname has full access to their own user policy.
+		// policyType must be part of the rule: without it, a user could
+		// label a policyType=global/host policy with their own
+		// username/hostname and it would apply to every user.
 		User: anyUser,
 		Target: acl.TargetRule{
-			manifest.TypeLabelKey: policy.ManifestType,
-			policy.UsernameLabel:  acl.OwnUser,
-			policy.HostnameLabel:  acl.OwnHost,
+			manifest.TypeLabelKey:  policy.ManifestType,
+			policy.PolicyTypeLabel: policy.PolicyTypeUser,
+			policy.UsernameLabel:   acl.OwnUser,
+			policy.HostnameLabel:   acl.OwnHost,
+		},
+		Access: acl.AccessLevelFull,
+	},
+	{
+		// username@hostname has full access to their own path policies.
+		User: anyUser,
+		Target: acl.TargetRule{
+			manifest.TypeLabelKey:  policy.ManifestType,
+			policy.PolicyTypeLabel: policy.PolicyTypePath,
+			policy.UsernameLabel:   acl.OwnUser,
+			policy.HostnameLabel:   acl.OwnHost,
 		},
 		Access: acl.AccessLevelFull,
 	},
