@@ -2,6 +2,7 @@ package email_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,11 +26,12 @@ func TestEmailProvider(t *testing.T) {
 	defer srv.Stop()
 
 	p, err := sender.GetSender(ctx, "my-profile", "email", &email.Options{
-		SMTPServer: "localhost",
-		SMTPPort:   srv.PortNumber(),
-		From:       "some-user@example.com",
-		To:         "another-user@example.com",
-		Format:     sender.FormatHTML,
+		SMTPServer:       "localhost",
+		SMTPPort:         srv.PortNumber(),
+		SMTPHeloHostname: "kopia.test",
+		From:             "some-user@example.com",
+		To:               "another-user@example.com",
+		Format:           sender.FormatHTML,
 	})
 	require.NoError(t, err)
 
@@ -89,11 +91,12 @@ func TestEmailProvider_Text(t *testing.T) {
 	defer srv.Stop()
 
 	p, err := sender.GetSender(ctx, "my-profile", "email", &email.Options{
-		SMTPServer: "localhost",
-		SMTPPort:   srv.PortNumber(),
-		From:       "some-user@example.com",
-		To:         "another-user@example.com",
-		Format:     sender.FormatPlainText,
+		SMTPServer:       "localhost",
+		SMTPPort:         srv.PortNumber(),
+		SMTPHeloHostname: "kopia.test",
+		From:             "some-user@example.com",
+		To:               "another-user@example.com",
+		Format:           sender.FormatPlainText,
 	})
 	require.NoError(t, err)
 
@@ -151,14 +154,15 @@ func TestEmailProvider_AUTH(t *testing.T) {
 	defer srv.Stop()
 
 	p2, err := sender.GetSender(ctx, "my-profile", "email", &email.Options{
-		SMTPServer:   "localhost",
-		SMTPPort:     srv.PortNumber(),
-		From:         "some-user@example.com",
-		To:           "another-user@example.com",
-		SMTPIdentity: "some-identity",
-		SMTPUsername: "some-username",
-		SMTPPassword: "some-password",
-		CC:           "cc1@example.com",
+		SMTPServer:       "localhost",
+		SMTPPort:         srv.PortNumber(),
+		SMTPHeloHostname: "kopia.test",
+		From:             "some-user@example.com",
+		To:               "another-user@example.com",
+		SMTPIdentity:     "some-identity",
+		SMTPUsername:     "some-username",
+		SMTPPassword:     "some-password",
+		CC:               "cc1@example.com",
 	})
 	require.NoError(t, err)
 	require.ErrorContains(t,
@@ -182,6 +186,38 @@ func TestEmailProvider_Invalid(t *testing.T) {
 		_, err := sender.GetSender(ctx, "my-profile", "email", &tc.opt)
 		require.ErrorContains(t, err, tc.wantError)
 	}
+}
+
+func TestEmailProvider_SMTPHeloHostname(t *testing.T) {
+	ctx := testlogging.Context(t)
+
+	srv := smtpmock.New(smtpmock.ConfigurationAttr{
+		BlacklistedHeloDomains: []string{"localhost"},
+	})
+
+	require.NoError(t, srv.Start())
+	defer srv.Stop()
+
+	const heloHostname = "backup-server.example.com"
+
+	p, err := sender.GetSender(ctx, "my-profile", "email", &email.Options{
+		SMTPServer:       "localhost",
+		SMTPPort:         srv.PortNumber(),
+		From:             "some-user@example.com",
+		To:               "another-user@example.com",
+		SMTPHeloHostname: heloHostname,
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, p.Send(ctx, &sender.Message{Subject: "Test", Body: "test"}))
+
+	require.Eventually(t, func() bool {
+		return len(srv.Messages()) == 1
+	}, 10*time.Second, time.Second)
+
+	msg := srv.Messages()[0]
+	require.Contains(t, msg.HeloRequest(), heloHostname)
+	require.NotContains(t, strings.ToLower(msg.HeloRequest()), "ehlo localhost")
 }
 
 func TestMergeOptions(t *testing.T) {
