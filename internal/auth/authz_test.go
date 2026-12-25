@@ -213,7 +213,7 @@ func TestManifestAuthorization_OwnIdentityLabelsDoNotGrantOtherTypes(t *testing.
 	check := func(t *testing.T, authorizer auth.Authorizer) {
 		t.Helper()
 
-		a := authorizer.Authorize(ctx, env.Repository, "foo@bar")
+		a := authorizer.Authorize(ctx, env.RepositoryWriter, "foo@bar")
 
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
