@@ -28,7 +28,7 @@ import (
 // should not be able to write -- e.g. a type=acl entry granting themselves
 // full access, or a policyType=global policy that applies to every user.
 //
-// Both tests assert the secure behaviour. On the vulnerable code they fail:
+// Both tests assert the secure behavior. On the vulnerable code they fail:
 // the attacker's PutManifest succeeds and the victim is affected. Once the
 // authorizer restricts own-identity access to the manifest types it is
 // meant for (snapshots / own user+path policies), both tests pass.
@@ -72,7 +72,8 @@ func startManifestAuthorizationServer(t *testing.T, e *testenv.CLITest) (testuti
 	return sp, wait, kill
 }
 
-func connectManifestAuthorizationClient(t *testing.T, ctx context.Context, sp testutil.ServerParameters, username, hostname, password string) repo.Repository {
+// All clients in these tests use hostname "bar" and password "baz".
+func connectManifestAuthorizationClient(t *testing.T, ctx context.Context, sp testutil.ServerParameters, username string) repo.Repository {
 	t.Helper()
 
 	rep, err := servertesting.ConnectAndOpenAPIServer(t, ctx, &repo.APIServerInfo{
@@ -80,8 +81,8 @@ func connectManifestAuthorizationClient(t *testing.T, ctx context.Context, sp te
 		TrustedServerCertificateFingerprint: sp.SHA256Fingerprint,
 	}, repo.ClientOptions{
 		Username: username,
-		Hostname: hostname,
-	}, content.CachingOptions{}, password, &repo.Options{})
+		Hostname: "bar",
+	}, content.CachingOptions{}, "baz", &repo.Options{})
 	require.NoError(t, err)
 
 	return rep
@@ -113,7 +114,7 @@ func TestManifestAuthorization_LegacyMode_IgnoresManifestType(t *testing.T) {
 	defer kill()
 
 	// Victim creates a snapshot manifest (own labels, type=snapshot: allowed).
-	victimRep := connectManifestAuthorizationClient(t, ctx, sp, "victim", "bar", "baz")
+	victimRep := connectManifestAuthorizationClient(t, ctx, sp, "victim")
 	defer victimRep.Close(ctx)
 
 	require.NoError(t, putManifestViaAPI(ctx, victimRep, map[string]string{
@@ -124,7 +125,7 @@ func TestManifestAuthorization_LegacyMode_IgnoresManifestType(t *testing.T) {
 	}, &snapshot.Manifest{}))
 
 	// Baseline: the attacker cannot see the victim's snapshots.
-	attackerRep := connectManifestAuthorizationClient(t, ctx, sp, "attacker", "bar", "baz")
+	attackerRep := connectManifestAuthorizationClient(t, ctx, sp, "attacker")
 	defer attackerRep.Close(ctx)
 
 	victimSnapshots, err := attackerRep.FindManifests(ctx, map[string]string{
@@ -159,7 +160,7 @@ func TestManifestAuthorization_LegacyMode_IgnoresManifestType(t *testing.T) {
 		"--server-control-password", controlPassword,
 		"--server-cert-fingerprint", sp.SHA256Fingerprint)
 
-	attackerRep2 := connectManifestAuthorizationClient(t, ctx, sp, "attacker", "bar", "baz")
+	attackerRep2 := connectManifestAuthorizationClient(t, ctx, sp, "attacker")
 	defer attackerRep2.Close(ctx)
 
 	victimSnapshotsAfter, err := attackerRep2.FindManifests(ctx, map[string]string{
@@ -170,7 +171,7 @@ func TestManifestAuthorization_LegacyMode_IgnoresManifestType(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Empty(t, victimSnapshotsAfter, "BUG #1: injected type=acl manifest gave the attacker access to the victim's snapshots")
-	require.Error(t, attackErr, "BUG #1: attacker was able to write a type=acl manifest labelled with their own identity")
+	require.Error(t, attackErr, "BUG #1: attacker was able to write a type=acl manifest labeled with their own identity")
 }
 
 func TestManifestAuthorization_DefaultACLs_GlobalPolicyInjection(t *testing.T) {
@@ -203,8 +204,9 @@ func TestManifestAuthorization_DefaultACLs_GlobalPolicyInjection(t *testing.T) {
 	}
 
 	// Baseline: the seeded global policy sets no ignore rules.
-	victimRep := connectManifestAuthorizationClient(t, ctx, sp, "victim", "bar", "baz")
+	victimRep := connectManifestAuthorizationClient(t, ctx, sp, "victim")
 	defer victimRep.Close(ctx)
+
 	require.Empty(t, effectiveIgnoreRules(victimRep), "unexpected baseline ignore rules")
 
 	// Attack: the default "own policies" ACL grants FULL on type=policy
@@ -214,7 +216,7 @@ func TestManifestAuthorization_DefaultACLs_GlobalPolicyInjection(t *testing.T) {
 	// (global lookup matches only type+policyType). IgnoreRules is unset
 	// in the seeded default policy, so the injected rule is not shadowed
 	// by merge precedence.
-	attackerRep := connectManifestAuthorizationClient(t, ctx, sp, "attacker", "bar", "baz")
+	attackerRep := connectManifestAuthorizationClient(t, ctx, sp, "attacker")
 	defer attackerRep.Close(ctx)
 
 	attackErr := putManifestViaAPI(ctx, attackerRep, map[string]string{
@@ -229,9 +231,9 @@ func TestManifestAuthorization_DefaultACLs_GlobalPolicyInjection(t *testing.T) {
 
 	// Policy lookup is a direct manifest lookup, so a fresh victim
 	// connection sees the injected policy immediately.
-	victimRep2 := connectManifestAuthorizationClient(t, ctx, sp, "victim", "bar", "baz")
+	victimRep2 := connectManifestAuthorizationClient(t, ctx, sp, "victim")
 	defer victimRep2.Close(ctx)
 
 	assert.Empty(t, effectiveIgnoreRules(victimRep2), "BUG #1: attacker-injected global policy changed the victim's effective policy (all files now ignored)")
-	require.Error(t, attackErr, "BUG #1: attacker was able to write a policyType=global manifest labelled with their own identity")
+	require.Error(t, attackErr, "BUG #1: attacker was able to write a policyType=global manifest labeled with their own identity")
 }

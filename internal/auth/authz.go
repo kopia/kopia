@@ -75,7 +75,7 @@ func (la legacyAuthorizationInfo) ManifestAccessLevel(labels map[string]string) 
 	// policies, the policyType) must be checked explicitly: the labels
 	// are supplied by the client, so matching username/hostname alone
 	// would grant FULL on any type -- e.g. a type=acl entry, a user
-	// account, or a policyType=global/host policy labelled with the
+	// account, or a policyType=global/host policy labeled with the
 	// caller's own identity.
 	switch labels[manifest.TypeLabelKey] {
 	case snapshot.ManifestType:

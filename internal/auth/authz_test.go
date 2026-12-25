@@ -199,10 +199,10 @@ func TestManifestAuthorization_OwnIdentityLabelsDoNotGrantOtherTypes(t *testing.
 		labels map[string]string
 		want   auth.AccessLevel
 	}{
-		{"acl labelled as own", map[string]string{"type": "acl", "username": "foo", "hostname": "bar"}, auth.AccessLevelNone},
-		{"user labelled as own", map[string]string{"type": "user", "username": "foo", "hostname": "bar"}, auth.AccessLevelNone},
-		{"global policy labelled as own", map[string]string{"type": "policy", "policyType": "global", "username": "foo", "hostname": "bar"}, auth.AccessLevelRead},
-		{"host policy labelled as own", map[string]string{"type": "policy", "policyType": "host", "username": "foo", "hostname": "bar"}, auth.AccessLevelRead},
+		{"acl labeled as own", map[string]string{"type": "acl", "username": "foo", "hostname": "bar"}, auth.AccessLevelNone},
+		{"user labeled as own", map[string]string{"type": "user", "username": "foo", "hostname": "bar"}, auth.AccessLevelNone},
+		{"global policy labeled as own", map[string]string{"type": "policy", "policyType": "global", "username": "foo", "hostname": "bar"}, auth.AccessLevelRead},
+		{"host policy labeled as own", map[string]string{"type": "policy", "policyType": "host", "username": "foo", "hostname": "bar"}, auth.AccessLevelRead},
 		{"own snapshot", fooAtBarSnapshot, auth.AccessLevelFull},
 		{"own user policy", fooAtBarPolicy, auth.AccessLevelFull},
 		{"own path policy", fooAtBarPathPolicy, auth.AccessLevelFull},
