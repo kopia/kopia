@@ -156,7 +156,7 @@ func (ac *aclCache) Authorize(ctx context.Context, rep repo.Repository, username
 		return legacyAuthorizationInfo{usernameAtHostname}
 	}
 
-	return aclEntriesAuthorizer{acl.EntriesForUser(ac.aclEntries, u, h), u, h}
+	return aclEntriesAuthorizer{acl.EntriesForUser(narrowLegacyOwnPolicyEntries(ac.aclEntries), u, h), u, h}
 }
 
 func (ac *aclCache) Refresh(_ context.Context) error {
@@ -195,6 +195,37 @@ var legacyOwnPolicyTarget = acl.TargetRule{
 
 func isLegacyOwnPolicyEntry(e *acl.Entry) bool {
 	return e.User == anyUser && e.Access == acl.AccessLevelFull && maps.Equal(e.Target, legacyOwnPolicyTarget)
+}
+
+func existsEntry(entries []*acl.Entry, e *acl.Entry) bool {
+	for _, o := range entries {
+		if o.User == e.User && maps.Equal(o.Target, e.Target) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// narrowLegacyOwnPolicyEntries expands the legacy "own policies" rule into
+// the split user/path rules at authorization time. Repositories that have
+// not run the migration (see MigrateLegacyDefaultACLs) are therefore safe
+// as soon as the server is upgraded: the legacy rule can no longer grant
+// FULL on policyType=global/host manifests. This is read-only and does not
+// rewrite persisted entries.
+func narrowLegacyOwnPolicyEntries(entries []*acl.Entry) []*acl.Entry {
+	var result []*acl.Entry
+
+	for _, e := range entries {
+		if isLegacyOwnPolicyEntry(e) {
+			result = append(result, splitOwnPolicyDefaults()...)
+			continue
+		}
+
+		result = append(result, e)
+	}
+
+	return result
 }
 
 // splitOwnPolicyDefaults returns the split user/path own-policy rules from
@@ -248,9 +279,16 @@ func MigrateLegacyDefaultACLs(ctx context.Context, rep repo.RepositoryWriter) (b
 		return false, nil
 	}
 
-	// AddACL is idempotent for identical entries, so a rule installed by a
-	// previous partial migration is not duplicated.
+	// Install the split rules, skipping targets that already exist: a
+	// custom entry for the same user/target (e.g. READ instead of FULL)
+	// must be preserved, and AddACL would otherwise delete it in favor of
+	// the FULL default. Skipping also makes a previous partial migration
+	// safe to retry.
 	for _, e := range splitOwnPolicyDefaults() {
+		if existsEntry(entries, e) {
+			continue
+		}
+
 		if err := acl.AddACL(ctx, rep, e, false); err != nil {
 			return false, errors.Wrap(err, "unable to install split own-policy ACL")
 		}

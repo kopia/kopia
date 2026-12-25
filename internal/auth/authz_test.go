@@ -265,12 +265,14 @@ func TestMigrateLegacyDefaultACLs(t *testing.T) {
 	require.NoError(t, acl.AddACL(ctx, env.RepositoryWriter, legacy, false))
 	require.NoError(t, acl.AddACL(ctx, env.RepositoryWriter, custom, false))
 
-	// The legacy rule grants FULL on a global policy labeled with the
-	// caller's own identity -- the vulnerability being migrated away.
+	// Authorization already narrows the legacy rule, so the global policy
+	// labeled with the caller's identity grants nothing even before
+	// migration (see TestDefaultAuthorizer_NarrowsLegacyOwnPolicyRule).
+	// Migration is still required to clean up the persisted rule.
 	a := auth.DefaultAuthorizer().Authorize(ctx, env.RepositoryWriter, "foo@bar")
 	verifyManifestAccessLevel(t, a, map[string]string{
 		"type": "policy", "policyType": "global", "username": "foo", "hostname": "bar",
-	}, auth.AccessLevelFull)
+	}, auth.AccessLevelNone)
 
 	migrated, err := auth.MigrateLegacyDefaultACLs(ctx, env.RepositoryWriter)
 	require.NoError(t, err)
@@ -321,6 +323,97 @@ func TestMigrateLegacyDefaultACLs(t *testing.T) {
 	migrated, err = auth.MigrateLegacyDefaultACLs(ctx, env.RepositoryWriter)
 	require.NoError(t, err)
 	require.False(t, migrated, "migration must be a no-op once the legacy rule is gone")
+}
+
+// An unmigrated repository that still carries the legacy own-policy rule
+// must be safe at authorization time: the legacy rule is narrowed to the
+// split user/path rules when entries are evaluated, so a global policy
+// labeled with the caller's identity no longer grants FULL.
+func TestDefaultAuthorizer_NarrowsLegacyOwnPolicyRule(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+
+	require.NoError(t, acl.AddACL(ctx, env.RepositoryWriter, &acl.Entry{
+		User: "*@*",
+		Target: acl.TargetRule{
+			manifest.TypeLabelKey: policy.ManifestType,
+			policy.UsernameLabel:  acl.OwnUser,
+			policy.HostnameLabel:  acl.OwnHost,
+		},
+		Access: acl.AccessLevelFull,
+	}, false))
+
+	a := auth.DefaultAuthorizer().Authorize(ctx, env.RepositoryWriter, "foo@bar")
+
+	verifyManifestAccessLevel(t, a, map[string]string{
+		"type": "policy", "policyType": "global", "username": "foo", "hostname": "bar",
+	}, auth.AccessLevelNone)
+	verifyManifestAccessLevel(t, a, fooAtBarPolicy, auth.AccessLevelFull)
+	verifyManifestAccessLevel(t, a, fooAtBarPathPolicy, auth.AccessLevelFull)
+}
+
+// Migration must not upgrade a custom weaker rule that shares a split
+// target with a default rule: AddACL would delete it in favor of the FULL
+// default, so such targets are skipped instead.
+func TestMigrateLegacyDefaultACLs_PreservesOverlappingCustomRule(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+
+	require.NoError(t, acl.AddACL(ctx, env.RepositoryWriter, &acl.Entry{
+		User: "*@*",
+		Target: acl.TargetRule{
+			manifest.TypeLabelKey: policy.ManifestType,
+			policy.UsernameLabel:  acl.OwnUser,
+			policy.HostnameLabel:  acl.OwnHost,
+		},
+		Access: acl.AccessLevelFull,
+	}, false))
+
+	// Custom rule deliberately weaker than the user-policy default.
+	require.NoError(t, acl.AddACL(ctx, env.RepositoryWriter, &acl.Entry{
+		User: "*@*",
+		Target: acl.TargetRule{
+			manifest.TypeLabelKey:  policy.ManifestType,
+			policy.PolicyTypeLabel: policy.PolicyTypeUser,
+			policy.UsernameLabel:   acl.OwnUser,
+			policy.HostnameLabel:   acl.OwnHost,
+		},
+		Access: acl.AccessLevelRead,
+	}, false))
+
+	migrated, err := auth.MigrateLegacyDefaultACLs(ctx, env.RepositoryWriter)
+	require.NoError(t, err)
+	require.True(t, migrated)
+
+	entries, err := acl.LoadEntries(ctx, env.RepositoryWriter, nil)
+	require.NoError(t, err)
+	require.Len(t, entries, 2, "legacy rule replaced by path rule only; custom user rule preserved")
+
+	for _, e := range entries {
+		require.False(t, isLegacyShape(e), "legacy own-policy rule must be gone: %+v", e)
+	}
+
+	// Custom user rule still READ, path rule installed as FULL default.
+	require.Contains(t, entriesByTarget(entries, policy.PolicyTypeUser), acl.AccessLevelRead)
+	require.Contains(t, entriesByTarget(entries, policy.PolicyTypePath), acl.AccessLevelFull)
+}
+
+func isLegacyShape(e *acl.Entry) bool {
+	return e.User == "*@*" && e.Access == acl.AccessLevelFull && maps.Equal(e.Target, acl.TargetRule{
+		manifest.TypeLabelKey: policy.ManifestType,
+		policy.UsernameLabel:  acl.OwnUser,
+		policy.HostnameLabel:  acl.OwnHost,
+	})
+}
+
+func entriesByTarget(entries []*acl.Entry, policyType string) []acl.AccessLevel {
+	var result []acl.AccessLevel
+
+	for _, e := range entries {
+		if e.Target[policy.PolicyTypeLabel] == policyType {
+			result = append(result, e.Access)
+		}
+	}
+
+	return result
 }
 
 func verifyManifestAccessLevel(t *testing.T, a auth.AuthorizationInfo, labels map[string]string, wantLevel auth.AccessLevel) {
