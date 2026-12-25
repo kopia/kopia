@@ -589,6 +589,129 @@ func TestRestoreSnapshotOfSingleFile(t *testing.T) {
 	verifyFileMode(t, filepath.Join(restoreDir, "restored-5"), defaultRestoredFilePermission)
 }
 
+func TestRestoreSingleFileToArchiveExplicitModes(t *testing.T) {
+	t.Parallel()
+
+	runner := testenv.NewInProcRunner(t)
+	e := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, runner)
+
+	defer e.RunAndExpectSuccess(t, "repo", "disconnect")
+
+	e.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", e.RepoDir)
+
+	source := testutil.TempDirectory(t)
+	require.NoError(t, os.WriteFile(filepath.Join(source, "top.txt"), []byte("top"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(source, "sub"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(source, "sub", "nested.txt"), []byte("nested"), 0o600))
+
+	e.RunAndExpectSuccess(t, "snapshot", "create", source)
+
+	si := clitestutil.ListSnapshotsAndExpectSuccess(t, e, source)
+	require.Len(t, si, 1)
+	require.Len(t, si[0].Snapshots, 1)
+
+	snapID := si[0].Snapshots[0].SnapshotID
+
+	cases := []struct {
+		name     string
+		args     []string
+		validate func(t *testing.T, fname string)
+	}{
+		{
+			name: "zip",
+			args: []string{"--mode=zip"},
+			validate: func(t *testing.T, fname string) {
+				t.Helper()
+
+				zr, err := zip.OpenReader(fname)
+				require.NoError(t, err)
+
+				defer zr.Close()
+
+				require.Len(t, zr.File, 1)
+				require.Equal(t, "top.txt", zr.File[0].Name)
+			},
+		},
+		{
+			name: "zip-nocompress",
+			args: []string{"--mode=zip-nocompress"},
+			validate: func(t *testing.T, fname string) {
+				t.Helper()
+
+				zr, err := zip.OpenReader(fname)
+				require.NoError(t, err)
+
+				defer zr.Close()
+
+				require.Len(t, zr.File, 1)
+				require.Equal(t, "top.txt", zr.File[0].Name)
+			},
+		},
+		{
+			name: "tar",
+			args: []string{"--mode=tar"},
+			validate: func(t *testing.T, fname string) {
+				t.Helper()
+
+				requireArchiveTarEntryNames(t, fname, false, []string{"top.txt"})
+			},
+		},
+		{
+			name: "tgz",
+			args: []string{"--mode=tgz"},
+			validate: func(t *testing.T, fname string) {
+				t.Helper()
+
+				requireArchiveTarEntryNames(t, fname, true, []string{"top.txt"})
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outPath := filepath.Join(testutil.TempDirectory(t), "out."+tc.name)
+			e.RunAndExpectSuccess(t, append([]string{"snapshot", "restore", snapID + "/top.txt", outPath}, tc.args...)...)
+			tc.validate(t, outPath)
+		})
+	}
+}
+
+func requireArchiveTarEntryNames(t *testing.T, fname string, gzipped bool, want []string) {
+	t.Helper()
+
+	f, err := os.Open(fname)
+	require.NoError(t, err)
+
+	defer f.Close()
+
+	var tr *tar.Reader
+
+	if gzipped {
+		gz, err := gzip.NewReader(f)
+		require.NoError(t, err)
+
+		defer gz.Close()
+
+		tr = tar.NewReader(gz)
+	} else {
+		tr = tar.NewReader(f)
+	}
+
+	var names []string
+
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+
+		require.NoError(t, err)
+		names = append(names, h.Name)
+	}
+
+	require.Equal(t, want, names)
+}
+
 func TestSnapshotSparseRestore(t *testing.T) {
 	t.Parallel()
 
