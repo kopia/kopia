@@ -1,0 +1,32 @@
+Subject: Successfully created a snapshot of /some/path on some-host
+
+{
+  "type": "snapshot-report",
+  "eventTime": "2020-01-02T03:04:05Z",
+  "hostname": "some-host",
+  "kopiaVersion": "v0-unofficial",
+  "overallStatus": "Successfully created a snapshot of /some/path",
+  "overallStatusCode": "success",
+  "snapshots": [
+    {
+      "host": "some-host",
+      "userName": "some-user",
+      "path": "/some/path",
+      "statusCode": "success",
+      "startTime": "2020-01-02T03:04:05Z",
+      "endTime": "2020-01-02T03:04:06Z",
+      "durationSeconds": 1.1,
+      "totalSize": 456,
+      "totalSizeDelta": 56,
+      "totalFiles": 123,
+      "totalFilesDelta": 23,
+      "totalDirs": 33,
+      "totalDirsDelta": 3,
+      "error": "",
+      "incompleteReason": "",
+      "failedEntries": [
+        {"path": "/some/path", "error": "some error"},
+        {"path": "/some/path2", "error": "some error"}]
+    }
+  ]
+}

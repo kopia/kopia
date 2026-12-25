@@ -3,6 +3,7 @@ package notifytemplate
 
 import (
 	"embed"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -18,6 +19,7 @@ import (
 
 //go:embed "*.html"
 //go:embed "*.txt"
+//go:embed "*.json"
 var embedded embed.FS
 
 // Template names.
@@ -98,6 +100,17 @@ func functions(opt Options) template.FuncMap {
 		},
 		"formatTime": func(t time.Time) string {
 			return t.In(opt.Timezone).Format(opt.TimeFormat)
+		},
+		"formatTimeISO": func(t time.Time) string {
+			return t.In(opt.Timezone).Format(time.RFC3339)
+		},
+		"toJSON": func(v any) (string, error) {
+			b, err := json.Marshal(v)
+			if err != nil {
+				return "", errors.Wrap(err, "unable to marshal value to JSON")
+			}
+
+			return string(b), nil
 		},
 	}
 }

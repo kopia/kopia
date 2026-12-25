@@ -1,0 +1,36 @@
+Subject: {{.EventArgs.OverallStatus}} on {{.Hostname}}
+
+{
+  "type": "snapshot-report",
+  "eventTime": "{{ .EventTime | formatTimeISO }}",
+  "hostname": {{ .Hostname | toJSON }},
+  "kopiaVersion": {{ .KopiaBuildVersion | toJSON }},
+  "overallStatus": {{ .EventArgs.OverallStatus | toJSON }},
+  "overallStatusCode": {{ .EventArgs.OverallStatusCode | toJSON }},
+  "snapshots": [
+{{- range $snapshotIndex, $snapshot := .EventArgs.Snapshots | sortSnapshotManifestsByName }}
+{{- if $snapshotIndex }},{{ end }}
+    {
+      "host": {{ $snapshot.Manifest.Source.Host | toJSON }},
+      "userName": {{ $snapshot.Manifest.Source.UserName | toJSON }},
+      "path": {{ $snapshot.Manifest.Source.Path | toJSON }},
+      "statusCode": {{ $snapshot.StatusCode | toJSON }},
+      "startTime": "{{ $snapshot.StartTimestamp | formatTimeISO }}",
+      "endTime": "{{ $snapshot.EndTimestamp | formatTimeISO }}",
+      "durationSeconds": {{ $snapshot.Duration.Seconds }},
+      "totalSize": {{ $snapshot.TotalSize }},
+      "totalSizeDelta": {{ $snapshot.TotalSizeDelta }},
+      "totalFiles": {{ $snapshot.TotalFiles }},
+      "totalFilesDelta": {{ $snapshot.TotalFilesDelta }},
+      "totalDirs": {{ $snapshot.TotalDirs }},
+      "totalDirsDelta": {{ $snapshot.TotalDirsDelta }},
+      "error": {{ $snapshot.Error | toJSON }},
+      "incompleteReason": {{ $snapshot.Manifest.IncompleteReason | toJSON }},
+      "failedEntries": [{{ if $snapshot.Manifest.RootEntry }}{{ if $snapshot.Manifest.RootEntry.DirSummary }}{{ if $snapshot.Manifest.RootEntry.DirSummary.FailedEntries }}
+{{- range $entryIndex, $entry := $snapshot.Manifest.RootEntry.DirSummary.FailedEntries }}
+{{- if $entryIndex }},{{ end }}
+        {"path": {{ $entry.EntryPath | toJSON }}, "error": {{ $entry.Error | toJSON }}} {{- end }}
+{{- end }}{{ end }}{{ end }}]
+    }{{ end }}
+  ]
+}

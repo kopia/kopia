@@ -88,6 +88,27 @@ func TestWebhook(t *testing.T) {
 	require.Equal(t, "PUT", requests[1].Method)
 	require.Equal(t, "This is a test.\n\n* one\n* two\n* three", requestBodies[1].String())
 
+	p4, err := sender.GetSender(ctx, "my-profile", "webhook", &webhook.Options{
+		Endpoint: server.URL + "/some-path",
+		Method:   "POST",
+		Format:   "json",
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, p4.Send(ctx, &sender.Message{
+		Subject: "Test 4",
+		Body:    `{"type":"test-notification"}`,
+		Headers: map[string]string{},
+	}))
+
+	require.Len(t, requests, 3)
+
+	// third request - POST in JSON format gets application/json content type by default
+	require.Equal(t, "application/json", requests[2].Header.Get("Content-Type"))
+	require.Equal(t, "Test 4", requests[2].Header.Get("Subject"))
+	require.Equal(t, "POST", requests[2].Method)
+	require.Equal(t, `{"type":"test-notification"}`, requestBodies[2].String())
+
 	p3, err := sender.GetSender(ctx, "my-profile", "webhook", &webhook.Options{
 		Endpoint: server.URL + "/nonexistent-path",
 	})

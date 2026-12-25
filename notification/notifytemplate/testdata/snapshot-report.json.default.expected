@@ -1,0 +1,90 @@
+Subject: Failed to create 1 of 4 snapshots on some-host
+
+{
+  "type": "snapshot-report",
+  "eventTime": "2020-01-02T03:04:05Z",
+  "hostname": "some-host",
+  "kopiaVersion": "v0-unofficial",
+  "overallStatus": "Failed to create 1 of 4 snapshots",
+  "overallStatusCode": "fatal",
+  "snapshots": [
+    {
+      "host": "some-host",
+      "userName": "some-user",
+      "path": "/some/other/path",
+      "statusCode": "fatal",
+      "startTime": "1970-01-01T00:00:00Z",
+      "endTime": "1970-01-01T00:00:00Z",
+      "durationSeconds": 0,
+      "totalSize": 0,
+      "totalSizeDelta": 0,
+      "totalFiles": 0,
+      "totalFilesDelta": 0,
+      "totalDirs": 0,
+      "totalDirsDelta": 0,
+      "error": "some top-level error",
+      "incompleteReason": "",
+      "failedEntries": []
+    },
+    {
+      "host": "some-host",
+      "userName": "some-user",
+      "path": "/some/path",
+      "statusCode": "success",
+      "startTime": "2020-01-02T03:04:05Z",
+      "endTime": "2020-01-02T03:04:06Z",
+      "durationSeconds": 1.1,
+      "totalSize": 456,
+      "totalSizeDelta": 56,
+      "totalFiles": 123,
+      "totalFilesDelta": 23,
+      "totalDirs": 33,
+      "totalDirsDelta": 3,
+      "error": "",
+      "incompleteReason": "",
+      "failedEntries": [
+        {"path": "/some/path", "error": "some error"},
+        {"path": "/some/path2", "error": "some error"}]
+    },
+    {
+      "host": "some-host",
+      "userName": "some-user",
+      "path": "/some/path",
+      "statusCode": "success",
+      "startTime": "2020-01-02T03:04:05Z",
+      "endTime": "2020-01-02T03:04:06Z",
+      "durationSeconds": 1.1,
+      "totalSize": 456,
+      "totalSizeDelta": -44,
+      "totalFiles": 123,
+      "totalFilesDelta": -77,
+      "totalDirs": 33,
+      "totalDirsDelta": -7,
+      "error": "",
+      "incompleteReason": "",
+      "failedEntries": [
+        {"path": "/some/path", "error": "some error"},
+        {"path": "/some/path2", "error": "some error"}]
+    },
+    {
+      "host": "some-host",
+      "userName": "some-user",
+      "path": "/some/path2",
+      "statusCode": "success",
+      "startTime": "2020-01-02T03:04:05Z",
+      "endTime": "2020-01-02T03:04:06Z",
+      "durationSeconds": 1.1,
+      "totalSize": 456,
+      "totalSizeDelta": 0,
+      "totalFiles": 123,
+      "totalFilesDelta": 0,
+      "totalDirs": 33,
+      "totalDirsDelta": 0,
+      "error": "",
+      "incompleteReason": "",
+      "failedEntries": [
+        {"path": "/some/path", "error": "some error"},
+        {"path": "/some/path2", "error": "some error"}]
+    }
+  ]
+}
