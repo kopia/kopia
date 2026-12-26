@@ -2211,6 +2211,67 @@ func (s *contentManagerSuite) TestContentCachingByFormat(t *testing.T) {
 	require.Equal(t, v1, v2)
 }
 
+// TestContentCacheEvictsCorruptEntry verifies that bytes which fail checksum
+// verification are not kept in the content cache: once the underlying pack is
+// repaired (or the content is rewritten to a new pack), reads must succeed
+// again instead of serving the stale corrupt cache entry forever.
+func (s *contentManagerSuite) TestContentCacheEvictsCorruptEntry(t *testing.T) {
+	data := blobtesting.DataMap{}
+	st := blobtesting.NewMapStorage(data, nil, nil)
+	cd := testutil.TempDirectory(t)
+
+	co := CachingOptions{
+		CacheDirectory:         cd,
+		ContentCacheSizeBytes:  100e6,
+		MetadataCacheSizeBytes: 100e6,
+	}
+
+	ctx := testlogging.Context(t)
+	payload := bytes.Repeat([]byte{1, 2, 3, 4}, 1000)
+
+	bm1 := s.newTestContentManagerWithTweaks(t, st, &contentManagerTestTweaks{
+		indexVersion:   index.Version2,
+		CachingOptions: co,
+	})
+
+	id, err := bm1.WriteContent(ctx, gather.FromSlice(payload), "", NoCompression)
+	require.NoError(t, err)
+	require.NoError(t, bm1.Flush(ctx))
+
+	ci, err := bm1.ContentInfo(ctx, id)
+	require.NoError(t, err)
+
+	// corrupt the packed content in the underlying storage
+	pack := data[ci.PackBlobID]
+	require.NotEmpty(t, pack)
+	original := bytes.Clone(pack)
+	pack[ci.PackOffset] ^= 0xff
+	data[ci.PackBlobID] = pack
+
+	// a fresh manager sharing the cache directory reads the corrupt pack;
+	// this must fail checksum verification
+	bm2 := s.newTestContentManagerWithTweaks(t, st, &contentManagerTestTweaks{
+		indexVersion:   index.Version2,
+		CachingOptions: co,
+	})
+
+	_, err = bm2.GetContent(ctx, id)
+	require.ErrorContains(t, err, "invalid checksum")
+
+	// repair the pack; the corrupt bytes cached by the failed read must not
+	// keep poisoning subsequent reads
+	data[ci.PackBlobID] = original
+
+	v, err := bm2.GetContent(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, payload, v)
+
+	// and the repaired content is cached cleanly for the next read
+	v, err = bm2.GetContent(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, payload, v)
+}
+
 func contentIDCacheKey(id ID) string {
 	return cache.ContentIDCacheKey(id.String()) + ".0.1.0"
 }
