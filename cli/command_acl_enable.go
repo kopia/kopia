@@ -27,6 +27,21 @@ func (c *commandACLEnable) run(ctx context.Context, rep repo.RepositoryWriter) e
 	}
 
 	if len(entries) != 0 && !c.reset {
+		// ACLs are already installed, but an existing repository may still
+		// carry the legacy "own policies" default rule, which permits
+		// global-policy injection. Migrate just that rule, preserving
+		// every other (including custom) entry; a full --reset is not
+		// required for the upgrade.
+		migrated, err := auth.MigrateLegacyDefaultACLs(ctx, rep)
+		if err != nil {
+			return errors.Wrap(err, "error migrating legacy default ACLs")
+		}
+
+		if migrated {
+			log(ctx).Infof("migrated legacy own-policy ACL to split user/path rules")
+			return nil
+		}
+
 		return errors.New("ACLs already enabled")
 	}
 
