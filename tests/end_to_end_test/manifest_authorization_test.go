@@ -171,7 +171,18 @@ func TestManifestAuthorization_LegacyMode_IgnoresManifestType(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Empty(t, victimSnapshotsAfter, "BUG #1: injected type=acl manifest gave the attacker access to the victim's snapshots")
-	require.Error(t, attackErr, "BUG #1: attacker was able to write a type=acl manifest labeled with their own identity")
+	// Require the authorization denial specifically: any other error
+	// (transport, storage) must not masquerade as a rejection.
+	require.ErrorContains(t, attackErr, "access denied", "BUG #1: attacker was able to write a type=acl manifest labeled with their own identity")
+
+	// Positive control: the same session can still write its own snapshot,
+	// so the rejection above is authorization, not a broken connection.
+	require.NoError(t, putManifestViaAPI(ctx, attackerRep, map[string]string{
+		manifest.TypeLabelKey:  snapshot.ManifestType,
+		snapshot.UsernameLabel: "attacker",
+		snapshot.HostnameLabel: "bar",
+		snapshot.PathLabel:     "/attacker-data",
+	}, &snapshot.Manifest{}))
 }
 
 func TestManifestAuthorization_DefaultACLs_GlobalPolicyInjection(t *testing.T) {
@@ -235,5 +246,16 @@ func TestManifestAuthorization_DefaultACLs_GlobalPolicyInjection(t *testing.T) {
 	defer victimRep2.Close(ctx)
 
 	assert.Empty(t, effectiveIgnoreRules(victimRep2), "BUG #1: attacker-injected global policy changed the victim's effective policy (all files now ignored)")
-	require.Error(t, attackErr, "BUG #1: attacker was able to write a policyType=global manifest labeled with their own identity")
+	// Require the authorization denial specifically: any other error
+	// (transport, storage) must not masquerade as a rejection.
+	require.ErrorContains(t, attackErr, "access denied", "BUG #1: attacker was able to write a policyType=global manifest labeled with their own identity")
+
+	// Positive control: the same session can still write its own snapshot,
+	// so the rejection above is authorization, not a broken connection.
+	require.NoError(t, putManifestViaAPI(ctx, attackerRep, map[string]string{
+		manifest.TypeLabelKey:  snapshot.ManifestType,
+		snapshot.UsernameLabel: "attacker",
+		snapshot.HostnameLabel: "bar",
+		snapshot.PathLabel:     "/attacker-data",
+	}, &snapshot.Manifest{}))
 }
