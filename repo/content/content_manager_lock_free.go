@@ -134,7 +134,12 @@ func (sm *SharedManager) getContentDataReadLocked(ctx context.Context, pp *pendi
 		// the content was rewritten to a new pack), so evict them and retry
 		// once against the underlying storage instead of serving the same
 		// corrupt bytes from the cache forever.
-		cc.Evict(ctx, cacheKey, bi.PackBlobID)
+		if !cc.Evict(ctx, cacheKey, bi.PackBlobID) {
+			// Nothing was cached (e.g. passthrough cache), so the bytes came
+			// straight from storage and a retry would only fetch the same
+			// corrupt bytes again.
+			return err
+		}
 
 		payload.Reset()
 		output.Reset()

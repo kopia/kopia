@@ -113,10 +113,13 @@ func (c *PersistentCache) getPartialCacheHit(ctx context.Context, key string, le
 	}
 }
 
-func (c *PersistentCache) deleteInvalidBlob(ctx context.Context, key string) {
-	if err := c.cacheStorage.DeleteBlob(ctx, blob.ID(key)); err != nil && !errors.Is(err, blob.ErrBlobNotFound) {
+// deleteInvalidBlob removes the entry for key and reports whether an entry
+// was actually present and deleted.
+func (c *PersistentCache) deleteInvalidBlob(ctx context.Context, key string) bool {
+	err := c.cacheStorage.DeleteBlob(ctx, blob.ID(key))
+	if err != nil && !errors.Is(err, blob.ErrBlobNotFound) {
 		log(ctx).Errorf("unable to delete %v entry %v: %v", c.description, key, err)
-		return
+		return false
 	}
 
 	c.listCacheMutex.Lock()
@@ -125,6 +128,8 @@ func (c *PersistentCache) deleteInvalidBlob(ctx context.Context, key string) {
 	if i, ok := c.listCache.index[blob.ID(key)]; ok {
 		heap.Remove(&c.listCache, i)
 	}
+
+	return err == nil
 }
 
 // getPartial fetches the contents of a cached blob when (length < 0) or a subset

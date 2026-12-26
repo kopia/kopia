@@ -2258,6 +2258,11 @@ func (s *contentManagerSuite) TestContentCacheEvictsCorruptEntry(t *testing.T) {
 	_, err = bm2.GetContent(ctx, id)
 	require.ErrorContains(t, err, "invalid checksum")
 
+	// while the pack stays corrupt, a second read must surface the same
+	// checksum error instead of serving a poisoned cache entry
+	_, err = bm2.GetContent(ctx, id)
+	require.ErrorContains(t, err, "invalid checksum")
+
 	// repair the pack; the corrupt bytes cached by the failed read must not
 	// keep poisoning subsequent reads
 	data[ci.PackBlobID] = original

@@ -21,7 +21,7 @@ func (c passthroughContentCache) GetContent(ctx context.Context, contentID strin
 	return c.st.GetBlob(ctx, blobID, offset, length, output)
 }
 
-func (c passthroughContentCache) Evict(_ context.Context, _ string, _ blob.ID) {}
+func (c passthroughContentCache) Evict(_ context.Context, _ string, _ blob.ID) bool { return false }
 
 func (c passthroughContentCache) PrefetchBlob(_ context.Context, blobID blob.ID) error {
 	_ = blobID
