@@ -617,6 +617,49 @@ func (s *contentManagerSuite) TestDeleteContent(t *testing.T) {
 
 	verifyDeletedContentRead(ctx, t, bm, content1, c1Bytes)
 	verifyContentNotFound(ctx, t, bm, content2)
+
+	deleted := getContentInfo(t, bm, content1)
+	require.NoError(t, bm.DeleteContent(ctx, content1))
+	require.NoError(t, bm.Flush(ctx))
+	require.Equal(t, deleted, getContentInfo(t, bm, content1))
+}
+
+func (s *contentManagerSuite) TestDeleteContentWithRewrite(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		rewriteFirst bool
+	}{
+		{"rewrite then delete", true},
+		{"delete then rewrite", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := testlogging.Context(t)
+			st := blobtesting.NewMapStorage(blobtesting.DataMap{}, nil, nil)
+
+			bm := s.newTestContentManager(t, st)
+			defer bm.CloseShared(ctx)
+
+			data := []byte("committed content")
+			id := writeContentAndVerify(ctx, t, bm, data)
+			require.NoError(t, bm.Flush(ctx))
+
+			if tc.rewriteFirst {
+				require.NoError(t, bm.RewriteContent(ctx, id))
+				require.NoError(t, bm.DeleteContent(ctx, id))
+			} else {
+				require.NoError(t, bm.DeleteContent(ctx, id))
+				require.NoError(t, bm.RewriteContent(ctx, id))
+			}
+
+			require.NoError(t, bm.Flush(ctx))
+			verifyDeletedContentRead(ctx, t, bm, id, data)
+
+			reopened := s.newTestContentManager(t, st)
+			defer reopened.CloseShared(ctx)
+
+			verifyDeletedContentRead(ctx, t, reopened, id, data)
+		})
+	}
 }
 
 func (s *contentManagerSuite) TestDeletionAfterCreationWithFrozenTime(t *testing.T) {
