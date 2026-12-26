@@ -134,11 +134,14 @@ func (bm *WriteManager) DeleteContent(ctx context.Context, contentID ID) error {
 		"delete-content",
 		contentparam.ContentID("contentID", contentID))
 
-	// remove from all pending packs
+	// A pending rewrite can hide an older copy that still needs a deletion marker.
+	removedPending := false
+
 	for _, pp := range bm.pendingPacks {
 		if bi, ok := pp.currentPackItems[contentID]; ok && !bi.Deleted {
 			delete(pp.currentPackItems, contentID)
-			return nil
+
+			removedPending = true
 		}
 	}
 
@@ -160,6 +163,10 @@ func (bm *WriteManager) DeleteContent(ctx context.Context, contentID ID) error {
 	}
 
 	bi, err := bm.committedContents.getContent(contentID)
+	if removedPending && errors.Is(err, ErrContentNotFound) {
+		return nil
+	}
+
 	if err != nil {
 		return err
 	}
