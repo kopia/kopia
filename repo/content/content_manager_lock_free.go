@@ -116,8 +116,41 @@ func (sm *SharedManager) getContentDataReadLocked(ctx context.Context, pp *pendi
 			// should never happen
 			return errors.Wrap(err, "error appending pending content data to buffer")
 		}
-	} else if err := sm.getCacheForContentID(bi.ContentID).GetContent(ctx, contentCacheKeyForInfo(bi), bi.PackBlobID, int64(bi.PackOffset), int64(bi.PackedLength), &payload); err != nil {
-		return errors.Wrapf(err, "error getting cached content from blob %q", bi.PackBlobID)
+	} else {
+		cc := sm.getCacheForContentID(bi.ContentID)
+		cacheKey := contentCacheKeyForInfo(bi)
+
+		if err := cc.GetContent(ctx, cacheKey, bi.PackBlobID, int64(bi.PackOffset), int64(bi.PackedLength), &payload); err != nil {
+			return errors.Wrapf(err, "error getting cached content from blob %q", bi.PackBlobID)
+		}
+
+		err := sm.decryptContentAndVerify(payload.Bytes(), bi, output)
+		if err == nil {
+			return nil
+		}
+
+		// The bytes we got failed verification. They may be a stale cache
+		// entry left over from a previously corrupt pack (for example after
+		// the content was rewritten to a new pack), so evict them and retry
+		// once against the underlying storage instead of serving the same
+		// corrupt bytes from the cache forever.
+		cc.Evict(ctx, cacheKey, bi.PackBlobID)
+
+		payload.Reset()
+		output.Reset()
+
+		if err := cc.GetContent(ctx, cacheKey, bi.PackBlobID, int64(bi.PackOffset), int64(bi.PackedLength), &payload); err != nil {
+			return errors.Wrapf(err, "error getting cached content from blob %q", bi.PackBlobID)
+		}
+
+		if err := sm.decryptContentAndVerify(payload.Bytes(), bi, output); err != nil {
+			// Still bad: do not leave the corrupt bytes in the cache.
+			cc.Evict(ctx, cacheKey, bi.PackBlobID)
+
+			return err
+		}
+
+		return nil
 	}
 
 	return sm.decryptContentAndVerify(payload.Bytes(), bi, output)
