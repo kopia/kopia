@@ -294,6 +294,43 @@ func TestSnapshotActionsEmbeddedScript(t *testing.T) {
 	e.RunAndExpectFailure(t, "snapshot", "create", sharedTestDataDir1)
 }
 
+func TestSnapshotActionsAsyncRunsToCompletion(t *testing.T) {
+	t.Parallel()
+
+	sleepCommand := "sleep 1"
+	if runtime.GOOS == windowsOSName {
+		sleepCommand = "ping -n 2 127.0.0.1 >NUL"
+	}
+
+	for _, actionFlag := range []string{
+		"--before-snapshot-root-action",
+		"--after-snapshot-root-action",
+		"--before-folder-action",
+		"--after-folder-action",
+	} {
+		t.Run(actionFlag, func(t *testing.T) {
+			t.Parallel()
+
+			runner := testenv.NewInProcRunner(t)
+			e := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, runner)
+
+			e.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", e.RepoDir, "--enable-actions")
+			defer e.RunAndExpectSuccess(t, "repo", "disconnect")
+
+			finishedFile := filepath.Join(testutil.TempDirectory(t), "finished")
+			script := tmpfileWithContents(t, sleepCommand+"\necho done>\""+finishedFile+"\"\n")
+
+			e.RunAndExpectSuccess(t, "policy", "set", sharedTestDataDir1, actionFlag, script, "--persist-action-script", "--action-command-mode=async")
+			e.RunAndExpectSuccess(t, "snapshot", "create", sharedTestDataDir1)
+
+			require.Eventually(t, func() bool {
+				_, err := os.Stat(finishedFile)
+				return err == nil
+			}, 30*time.Second, 50*time.Millisecond, "asynchronous action did not finish")
+		})
+	}
+}
+
 func TestSnapshotActionsEnable(t *testing.T) {
 	t.Parallel()
 

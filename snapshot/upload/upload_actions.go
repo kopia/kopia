@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/errors"
@@ -34,6 +35,10 @@ type actionContext struct {
 	SourcePath     string
 	SnapshotPath   string
 	WorkDir        string
+
+	// asyncActions tracks asynchronous actions that may still be using WorkDir.
+	asyncActions    sync.WaitGroup
+	hasAsyncActions bool
 }
 
 func (hc *actionContext) envars(actionType string) []string {
@@ -143,23 +148,28 @@ func runActionCommand(
 	ctx context.Context,
 	actionType string,
 	h *policy.ActionCommand,
-	inputs []string,
 	captures map[string]string,
-	workDir string,
+	hc *actionContext,
 ) error {
-	cmd, cancel, err := prepareCommandForAction(ctx, actionType, h, workDir)
+	isAsync := h.Mode == "async"
+	if isAsync {
+		// the action may outlive the snapshot that started it
+		ctx = context.WithoutCancel(ctx)
+	}
+
+	cmd, cancel, err := prepareCommandForAction(ctx, actionType, h, hc.WorkDir)
 	if err != nil {
 		return errors.Wrap(err, "error preparing command")
 	}
 
-	defer cancel()
-
-	cmd.Env = append(os.Environ(), inputs...)
+	cmd.Env = append(os.Environ(), hc.envars(actionType)...)
 	cmd.Stderr = os.Stderr
 
-	if h.Mode == "async" {
-		return errors.Wrap(cmd.Start(), "error starting action command asynchronously")
+	if isAsync {
+		return hc.startAsyncAction(ctx, actionType, cmd, cancel)
 	}
+
+	defer cancel()
 
 	v, err := cmd.Output()
 	if err != nil {
@@ -171,6 +181,27 @@ func runActionCommand(
 	}
 
 	return parseCaptures(v, captures)
+}
+
+// startAsyncAction starts the command without waiting for it and calls cancel once it exits.
+func (hc *actionContext) startAsyncAction(ctx context.Context, actionType string, cmd *exec.Cmd, cancel context.CancelFunc) error {
+	if err := cmd.Start(); err != nil {
+		cancel()
+
+		return errors.Wrap(err, "error starting action command asynchronously")
+	}
+
+	hc.hasAsyncActions = true
+
+	hc.asyncActions.Go(func() {
+		defer cancel()
+
+		if err := cmd.Wait(); err != nil {
+			uploadLog(ctx).Errorf("error running asynchronous '%v' action: %v", actionType, err)
+		}
+	})
+
+	return nil
 }
 
 // parseCaptures analyzes given byte array and updated the provided map values whenever
@@ -213,7 +244,7 @@ func (u *Uploader) executeBeforeFolderAction(ctx context.Context, actionType str
 		"KOPIA_SNAPSHOT_PATH": "",
 	}
 
-	if err := runActionCommand(ctx, actionType, h, hc.envars(actionType), captures, hc.WorkDir); err != nil {
+	if err := runActionCommand(ctx, actionType, h, captures, hc); err != nil {
 		return nil, errors.Wrapf(err, "error running '%v' action", actionType)
 	}
 
@@ -240,15 +271,29 @@ func (u *Uploader) executeAfterFolderAction(ctx context.Context, actionType stri
 		return
 	}
 
-	if err := runActionCommand(ctx, actionType, h, hc.envars(actionType), nil, hc.WorkDir); err != nil {
+	if err := runActionCommand(ctx, actionType, h, nil, hc); err != nil {
 		uploadLog(ctx).Errorf("error running '%v' action: %v", actionType, err)
 	}
 }
 
 func cleanupActionContext(ctx context.Context, hc *actionContext) {
-	if hc.WorkDir != "" {
+	if hc.WorkDir == "" {
+		return
+	}
+
+	removeWorkDir := func() {
 		if err := os.RemoveAll(hc.WorkDir); err != nil {
 			uploadLog(ctx).Debugf("unable to remove action working directory: %v", err)
 		}
 	}
+
+	if !hc.hasAsyncActions {
+		removeWorkDir()
+		return
+	}
+
+	go func() {
+		hc.asyncActions.Wait()
+		removeWorkDir()
+	}()
 }
