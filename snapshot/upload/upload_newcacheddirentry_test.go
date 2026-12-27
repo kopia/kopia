@@ -107,8 +107,9 @@ func TestNewCachedDirEntry_PreservesCachedBtime_WhenCurrentLacksBtime(t *testing
 
 	de, err := btimeUploader().newCachedDirEntry(current, cached, "file.txt")
 	require.NoError(t, err)
-	require.NotNil(t, de.BirthTime, "cached btime should be preserved when current FS lacks btime")
-	require.Equal(t, cachedBtime, de.BirthTime.ToTime().UTC(),
+	btime, ok := de.BirthTime()
+	require.True(t, ok, "cached btime should be preserved when current FS lacks btime")
+	require.Equal(t, cachedBtime, btime.ToTime().UTC(),
 		"preserved btime should match the cached value")
 }
 
@@ -137,8 +138,9 @@ func TestNewCachedDirEntry_UsesCurrentBtime_WhenAvailable(t *testing.T) {
 
 	de, err := btimeUploader().newCachedDirEntry(current, cached, "file.txt")
 	require.NoError(t, err)
-	require.NotNil(t, de.BirthTime, "btime should be set")
-	require.Equal(t, currentBtime, de.BirthTime.ToTime().UTC(),
+	btime, ok := de.BirthTime()
+	require.True(t, ok, "btime should be set")
+	require.Equal(t, currentBtime, btime.ToTime().UTC(),
 		"current btime should take precedence when available")
 }
 
@@ -161,5 +163,6 @@ func TestNewCachedDirEntry_NoBtime_WhenNeitherHasBtime(t *testing.T) {
 
 	de, err := btimeUploader().newCachedDirEntry(current, cached, "file.txt")
 	require.NoError(t, err)
-	require.Nil(t, de.BirthTime, "btime should remain nil when neither entry has it")
+	_, ok := de.BirthTime()
+	require.False(t, ok, "btime should remain nil when neither entry has it")
 }

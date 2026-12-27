@@ -455,8 +455,7 @@ func (u *Uploader) newDirEntryWithSummary(d fs.Entry, oid object.ID, summ *fs.Di
 func setBirthTime(de *snapshot.DirEntry, md fs.Entry) {
 	if ewb, ok := md.(fs.EntryWithBirthTime); ok {
 		if btime := ewb.BirthTime(); !btime.IsZero() {
-			btimeVal := fs.UTCTimestampFromTime(btime)
-			de.BirthTime = &btimeVal
+			de.SetBirthTime(fs.UTCTimestampFromTime(btime))
 		}
 	}
 }
@@ -535,9 +534,9 @@ func (u *Uploader) newCachedDirEntry(md, cached fs.Entry, fname string) (*snapsh
 			currentBtime := getBirthTime(md)
 
 			if currentBtime != nil && (cachedBtime == nil || *cachedBtime != *currentBtime) {
-				de.BirthTime = currentBtime
+				de.SetBirthTime(*currentBtime)
 			} else if cachedBtime != nil {
-				de.BirthTime = cachedBtime
+				de.SetBirthTime(*cachedBtime)
 			}
 		}
 
@@ -550,8 +549,10 @@ func (u *Uploader) newCachedDirEntry(md, cached fs.Entry, fname string) (*snapsh
 	}
 
 	// If current filesystem lacks btime support, preserve cached btime from previous snapshot.
-	if u.PreserveBirthTime && de.BirthTime == nil {
-		de.BirthTime = getBirthTime(cached)
+	if _, ok := de.BirthTime(); u.PreserveBirthTime && !ok {
+		if cachedBtime := getBirthTime(cached); cachedBtime != nil {
+			de.SetBirthTime(*cachedBtime)
+		}
 	}
 
 	return de, nil

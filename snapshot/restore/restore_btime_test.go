@@ -109,7 +109,7 @@ func createOldStyleSnapshot(t *testing.T, ctx context.Context, rep repo.Reposito
 	_, err := snapshot.SaveSnapshot(ctx, rep, snap)
 	require.NoError(t, err)
 
-	t.Log("Created old-style snapshot (btime = nil on all entries)")
+	t.Log("Created old-style snapshot (no attributes)")
 	return snap
 }
 
@@ -122,7 +122,7 @@ func clearBirthTime(e *snapshot.DirEntry) {
 		return
 	}
 
-	e.BirthTime = nil
+	e.Attributes = nil
 }
 
 // verifyOldSnapshotRestore verifies that restoring old snapshots without btime works correctly.

@@ -61,10 +61,11 @@ func (e *repositoryEntry) ModTime() time.Time {
 }
 
 func (e *repositoryEntry) BirthTime() time.Time {
-	if e.metadata.BirthTime == nil {
-		return time.Time{}
+	if btime, ok := e.metadata.BirthTime(); ok {
+		return btime.ToTime()
 	}
-	return e.metadata.BirthTime.ToTime()
+
+	return time.Time{}
 }
 
 func (e *repositoryEntry) ObjectID() object.ID {
