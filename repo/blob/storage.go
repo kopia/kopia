@@ -365,6 +365,10 @@ func MaxTimestamp(mds []Metadata) time.Time {
 
 // DeleteMultiple deletes multiple blobs in parallel.
 func DeleteMultiple(ctx context.Context, st Storage, ids []ID, parallelism int) error {
+	if parallelism <= 0 {
+		parallelism = 1
+	}
+
 	eg, ctx := errgroup.WithContext(ctx)
 	sem := make(chan struct{}, parallelism)
 
