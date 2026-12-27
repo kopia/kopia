@@ -524,23 +524,7 @@ func (u *Uploader) newCachedDirEntry(md, cached fs.Entry, fname string) (*snapsh
 	}
 
 	if _, ok := md.(fs.StreamingFile); ok {
-		de, err := newDirEntryBase(cached, fname, hoid.ObjectID())
-		if err != nil {
-			return nil, err
-		}
-
-		if u.PreserveBirthTime {
-			cachedBtime := getBirthTime(cached)
-			currentBtime := getBirthTime(md)
-
-			if currentBtime != nil && (cachedBtime == nil || *cachedBtime != *currentBtime) {
-				de.SetBirthTime(*currentBtime)
-			} else if cachedBtime != nil {
-				de.SetBirthTime(*cachedBtime)
-			}
-		}
-
-		return de, nil
+		return u.newCachedStreamingDirEntry(md, cached, fname, hoid.ObjectID())
 	}
 
 	de, err := u.newDirEntry(md, fname, hoid.ObjectID())
@@ -553,6 +537,30 @@ func (u *Uploader) newCachedDirEntry(md, cached fs.Entry, fname string) (*snapsh
 		if cachedBtime := getBirthTime(cached); cachedBtime != nil {
 			de.SetBirthTime(*cachedBtime)
 		}
+	}
+
+	return de, nil
+}
+
+// newCachedStreamingDirEntry takes size and type from the cached entry, and birth
+// time from the current one when it has it.
+func (u *Uploader) newCachedStreamingDirEntry(md, cached fs.Entry, fname string, oid object.ID) (*snapshot.DirEntry, error) {
+	de, err := newDirEntryBase(cached, fname, oid)
+	if err != nil {
+		return nil, err
+	}
+
+	if !u.PreserveBirthTime {
+		return de, nil
+	}
+
+	btime := getBirthTime(md)
+	if btime == nil {
+		btime = getBirthTime(cached)
+	}
+
+	if btime != nil {
+		de.SetBirthTime(*btime)
 	}
 
 	return de, nil
@@ -1377,6 +1385,7 @@ func (u *Uploader) Upload(
 
 	u.traceEnabled = span.IsRecording()
 	u.PreserveBirthTime = policyTree.EffectivePolicy().UploadPolicy.PreserveBirthTime.OrDefault(false)
+
 	u.Progress.UploadStarted()
 	defer u.Progress.UploadFinished()
 

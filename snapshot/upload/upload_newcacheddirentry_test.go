@@ -94,19 +94,18 @@ func TestNewCachedDirEntry_PreservesCachedBtime_WhenCurrentLacksBtime(t *testing
 	mtime := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
 
 	cached := &mockCachedFileWithBtime{
-		mockFileWithBtime: mockFileWithBtime{
-			mockFileBase: mockFileBase{name: "file.txt", mode: 0o644, size: 100, modTime: mtime},
-			birthTime:    cachedBtime,
-		},
+		name: "file.txt", mode: 0o644, size: 100, modTime: mtime,
+		birthTime: cachedBtime,
 	}
 
 	// Current entry has NO btime (e.g., tmpfs, NFS, or older kernel without STATX_BTIME)
 	current := &mockFileNoBtime{
-		mockFileBase: mockFileBase{name: "file.txt", mode: 0o644, size: 100, modTime: mtime},
+		name: "file.txt", mode: 0o644, size: 100, modTime: mtime,
 	}
 
 	de, err := btimeUploader().newCachedDirEntry(current, cached, "file.txt")
 	require.NoError(t, err)
+
 	btime, ok := de.BirthTime()
 	require.True(t, ok, "cached btime should be preserved when current FS lacks btime")
 	require.Equal(t, cachedBtime, btime.ToTime().UTC(),
@@ -124,20 +123,19 @@ func TestNewCachedDirEntry_UsesCurrentBtime_WhenAvailable(t *testing.T) {
 	mtime := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
 
 	cached := &mockCachedFileWithBtime{
-		mockFileWithBtime: mockFileWithBtime{
-			mockFileBase: mockFileBase{name: "file.txt", mode: 0o644, size: 100, modTime: mtime},
-			birthTime:    cachedBtime,
-		},
+		name: "file.txt", mode: 0o644, size: 100, modTime: mtime,
+		birthTime: cachedBtime,
 	}
 
 	// Current entry has different btime (e.g., user corrected creation date)
 	current := &mockFileWithBtime{
-		mockFileBase: mockFileBase{name: "file.txt", mode: 0o644, size: 100, modTime: mtime},
-		birthTime:    currentBtime,
+		name: "file.txt", mode: 0o644, size: 100, modTime: mtime,
+		birthTime: currentBtime,
 	}
 
 	de, err := btimeUploader().newCachedDirEntry(current, cached, "file.txt")
 	require.NoError(t, err)
+
 	btime, ok := de.BirthTime()
 	require.True(t, ok, "btime should be set")
 	require.Equal(t, currentBtime, btime.ToTime().UTC(),
@@ -152,17 +150,16 @@ func TestNewCachedDirEntry_NoBtime_WhenNeitherHasBtime(t *testing.T) {
 	mtime := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
 
 	cached := &mockCachedFileNoBtime{
-		mockFileNoBtime: mockFileNoBtime{
-			mockFileBase: mockFileBase{name: "file.txt", mode: 0o644, size: 100, modTime: mtime},
-		},
+		name: "file.txt", mode: 0o644, size: 100, modTime: mtime,
 	}
 
 	current := &mockFileNoBtime{
-		mockFileBase: mockFileBase{name: "file.txt", mode: 0o644, size: 100, modTime: mtime},
+		name: "file.txt", mode: 0o644, size: 100, modTime: mtime,
 	}
 
 	de, err := btimeUploader().newCachedDirEntry(current, cached, "file.txt")
 	require.NoError(t, err)
+
 	_, ok := de.BirthTime()
 	require.False(t, ok, "btime should remain nil when neither entry has it")
 }

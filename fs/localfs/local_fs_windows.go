@@ -26,6 +26,7 @@ func platformSpecificBirthTime(fi os.FileInfo, _ string) int64 {
 		// to Unix nanoseconds (nanoseconds since Jan 1, 1970)
 		return stat.CreationTime.Nanoseconds()
 	}
+
 	return 0
 }
 
@@ -36,7 +37,6 @@ func trailingSeparator(fsd *filesystemDirectory) string {
 		fsd.prefix == `\\?\GLOBALROOT\Device\` &&
 		strings.HasPrefix(fsd.Name(), "HarddiskVolumeShadowCopy") &&
 		!strings.HasSuffix(fsd.Name(), separatorStr) {
-
 		return separatorStr
 	}
 

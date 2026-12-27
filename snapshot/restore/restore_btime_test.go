@@ -28,7 +28,7 @@ import (
 // 1. Old snapshot without btime (backward compatibility)
 // 2. New snapshot with btime (full restore preservation)
 // 3. Metadata-only update (photo date fix use case)
-// 4. Shallow restore with btime (placeholder files)
+// 4. Shallow restore with btime (placeholder files).
 func TestBirthTimeSnapshotAndRestore(t *testing.T) {
 	// Setup test environment
 	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
@@ -80,16 +80,18 @@ func setupTestFile(t *testing.T, dir string) string {
 }
 
 // captureOriginalTimes captures birthtime and mtime from source file and directory.
-func captureOriginalTimes(t *testing.T, file, dir string) (fileBtime, dirBtime time.Time, mtime time.Time) {
+func captureOriginalTimes(t *testing.T, file, dir string) (fileBtime, dirBtime, mtime time.Time) {
 	t.Helper()
 
 	fileEntry, err := localfs.NewEntry(file)
 	require.NoError(t, err)
+
 	fileBtime = fs.GetBirthTime(fileEntry)
 	mtime = fileEntry.ModTime()
 
 	dirEntry, err := localfs.NewEntry(dir)
 	require.NoError(t, err)
+
 	dirBtime = fs.GetBirthTime(dirEntry)
 
 	t.Logf("Original times - file btime: %v, mtime: %v", fileBtime, mtime)
@@ -110,6 +112,7 @@ func createOldStyleSnapshot(t *testing.T, ctx context.Context, rep repo.Reposito
 	require.NoError(t, err)
 
 	t.Log("Created old-style snapshot (no attributes)")
+
 	return snap
 }
 
@@ -127,7 +130,8 @@ func clearBirthTime(e *snapshot.DirEntry) {
 
 // verifyOldSnapshotRestore verifies that restoring old snapshots without btime works correctly.
 func verifyOldSnapshotRestore(t *testing.T, ctx context.Context, rep repo.RepositoryWriter,
-	snap *snapshot.Manifest, canRestoreBirthTime bool) {
+	snap *snapshot.Manifest, canRestoreBirthTime bool,
+) {
 	t.Helper()
 
 	restoreDir := t.TempDir()
@@ -135,6 +139,7 @@ func verifyOldSnapshotRestore(t *testing.T, ctx context.Context, rep repo.Reposi
 
 	restoredDirEntry, err := localfs.NewEntry(restoreDir)
 	require.NoError(t, err)
+
 	restoredDirBtime := fs.GetBirthTime(restoredDirEntry)
 
 	t.Logf("Restored dir btime from old snapshot: %v", restoredDirBtime)
@@ -148,7 +153,8 @@ func verifyOldSnapshotRestore(t *testing.T, ctx context.Context, rep repo.Reposi
 // verifyBirthtimePreservation verifies that birthtimes are correctly preserved during snapshot/restore.
 func verifyBirthtimePreservation(t *testing.T, ctx context.Context, rep repo.RepositoryWriter,
 	snap *snapshot.Manifest, expectedFileBtime, expectedDirBtime, expectedMtime time.Time,
-	canRestoreBirthTime bool) {
+	canRestoreBirthTime bool,
+) {
 	t.Helper()
 
 	restoreDir := t.TempDir()
@@ -158,12 +164,14 @@ func verifyBirthtimePreservation(t *testing.T, ctx context.Context, rep repo.Rep
 	restoredFile := filepath.Join(restoreDir, "dummy.txt")
 	fileEntry, err := localfs.NewEntry(restoredFile)
 	require.NoError(t, err)
+
 	restoredFileBtime := fs.GetBirthTime(fileEntry)
 	restoredMtime := fileEntry.ModTime()
 
 	// Verify directory times
 	dirEntry, err := localfs.NewEntry(restoreDir)
 	require.NoError(t, err)
+
 	restoredDirBtime := fs.GetBirthTime(dirEntry)
 
 	t.Logf("Restored times - file btime: %v, mtime: %v", restoredFileBtime, restoredMtime)
@@ -194,7 +202,8 @@ func verifyBirthtimePreservation(t *testing.T, ctx context.Context, rep repo.Rep
 // still allow cache hits. The updated btime is captured in the new snapshot's DirEntry.
 func verifyMetadataOnlyUpdate(t *testing.T, ctx context.Context, rep repo.RepositoryWriter,
 	sourceDir, testFile string, previousSnapshot *snapshot.Manifest,
-	originalFileBtime, originalDirBtime, mtime time.Time) {
+	originalFileBtime, originalDirBtime, mtime time.Time,
+) {
 	t.Helper()
 
 	// Update birthtimes (simulating, for instance, photo create date correction from exif)
@@ -220,7 +229,8 @@ func verifyMetadataOnlyUpdate(t *testing.T, ctx context.Context, rep repo.Reposi
 // verifyShallowRestoreBirthtime verifies that shallow restore (placeholder files) also preserves btime.
 func verifyShallowRestoreBirthtime(t *testing.T, ctx context.Context, rep repo.RepositoryWriter,
 	snap *snapshot.Manifest, expectedFileBtime, expectedDirBtime, expectedMtime time.Time,
-	canRestoreBirthTime bool) {
+	canRestoreBirthTime bool,
+) {
 	t.Helper()
 
 	restoreDir := t.TempDir()
@@ -230,11 +240,13 @@ func verifyShallowRestoreBirthtime(t *testing.T, ctx context.Context, rep repo.R
 	restoredFile := filepath.Join(restoreDir, "dummy.txt"+localfs.ShallowEntrySuffix)
 	fileEntry, err := localfs.NewEntry(restoredFile)
 	require.NoError(t, err)
+
 	restoredFileBtime := fs.GetBirthTime(fileEntry)
 	restoredMtime := fileEntry.ModTime()
 
 	dirEntry, err := localfs.NewEntry(restoreDir)
 	require.NoError(t, err)
+
 	restoredDirBtime := fs.GetBirthTime(dirEntry)
 
 	t.Logf("Shallow restored times - file btime: %v, mtime: %v", restoredFileBtime, restoredMtime)
@@ -268,10 +280,12 @@ func verifyBirthtimesUpdated(t *testing.T, file, dir string, expectedFileBtime, 
 
 	fileEntry, err := localfs.NewEntry(file)
 	require.NoError(t, err)
+
 	actualFileBtime := fs.GetBirthTime(fileEntry)
 
 	dirEntry, err := localfs.NewEntry(dir)
 	require.NoError(t, err)
+
 	actualDirBtime := fs.GetBirthTime(dirEntry)
 
 	require.Equal(t, expectedFileBtime.Unix(), actualFileBtime.Unix(), "file birthtime should be updated")
@@ -282,7 +296,8 @@ func verifyBirthtimesUpdated(t *testing.T, file, dir string, expectedFileBtime, 
 
 // verifySnapshotMetadataUpdate verifies that snapshot captured updated birthtimes without re-uploading content.
 func verifySnapshotMetadataUpdate(t *testing.T, ctx context.Context, rep repo.RepositoryWriter,
-	oldSnapshot, newSnapshot *snapshot.Manifest, expectedFileBtime, expectedDirBtime time.Time) {
+	oldSnapshot, newSnapshot *snapshot.Manifest, expectedFileBtime, expectedDirBtime time.Time,
+) {
 	t.Helper()
 
 	// Get file entry from old snapshot
@@ -301,8 +316,14 @@ func verifySnapshotMetadataUpdate(t *testing.T, ctx context.Context, rep repo.Re
 	require.Equal(t, expectedDirBtime.Unix(), newDirBtime.Unix(), "dir snapshot should reflect updated birthtime")
 
 	// Verify content NOT re-uploaded by comparing ObjectIDs
-	oldDirEntry := oldFile.(snapshot.HasDirEntry).DirEntry()
-	newDirEntry := newFile.(snapshot.HasDirEntry).DirEntry()
+	oldWithEntry, ok := oldFile.(snapshot.HasDirEntry)
+	require.True(t, ok)
+
+	newWithEntry, ok := newFile.(snapshot.HasDirEntry)
+	require.True(t, ok)
+
+	oldDirEntry := oldWithEntry.DirEntry()
+	newDirEntry := newWithEntry.DirEntry()
 
 	require.Equal(t, oldDirEntry.ObjectID, newDirEntry.ObjectID,
 		"ObjectID should be identical (content not re-uploaded, only metadata changed)")
@@ -310,7 +331,8 @@ func verifySnapshotMetadataUpdate(t *testing.T, ctx context.Context, rep repo.Re
 
 // getFileFromSnapshot retrieves a file entry from a snapshot by name.
 func getFileFromSnapshot(t *testing.T, ctx context.Context, rep repo.RepositoryWriter,
-	snap *snapshot.Manifest, fileName string) fs.File {
+	snap *snapshot.Manifest, fileName string,
+) fs.File {
 	t.Helper()
 
 	root, err := snapshotfs.SnapshotRoot(rep, snap)
@@ -330,7 +352,8 @@ func getFileFromSnapshot(t *testing.T, ctx context.Context, rep repo.RepositoryW
 
 // restoreSnapshot performs a full restore of a snapshot to the specified directory.
 func restoreSnapshot(t *testing.T, ctx context.Context, rep repo.RepositoryWriter,
-	snap *snapshot.Manifest, targetDir string) {
+	snap *snapshot.Manifest, targetDir string,
+) {
 	t.Helper()
 
 	restoreSnapshotWithDepth(t, ctx, rep, snap, targetDir, math.MaxInt32)
@@ -338,7 +361,8 @@ func restoreSnapshot(t *testing.T, ctx context.Context, rep repo.RepositoryWrite
 
 // restoreSnapshotShallow performs a shallow restore of a snapshot to the specified directory.
 func restoreSnapshotShallow(t *testing.T, ctx context.Context, rep repo.RepositoryWriter,
-	snap *snapshot.Manifest, targetDir string) {
+	snap *snapshot.Manifest, targetDir string,
+) {
 	t.Helper()
 
 	restoreSnapshotWithDepth(t, ctx, rep, snap, targetDir, 0)
@@ -346,7 +370,8 @@ func restoreSnapshotShallow(t *testing.T, ctx context.Context, rep repo.Reposito
 
 // restoreSnapshotWithDepth restores a snapshot with the given RestoreDirEntryAtDepth.
 func restoreSnapshotWithDepth(t *testing.T, ctx context.Context, rep repo.RepositoryWriter,
-	snap *snapshot.Manifest, targetDir string, depth int32) {
+	snap *snapshot.Manifest, targetDir string, depth int32,
+) {
 	t.Helper()
 
 	root, err := snapshotfs.SnapshotRoot(rep, snap)

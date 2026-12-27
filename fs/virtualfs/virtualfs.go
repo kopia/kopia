@@ -189,13 +189,11 @@ func StreamingFileWithModTimeFromReader(name string, t time.Time, reader io.Read
 // StreamingFileWithBirthTimeFromReader returns a streaming file with given name, birth time, modified time, and reader.
 func StreamingFileWithBirthTimeFromReader(name string, btime, mtime time.Time, reader io.ReadCloser) fs.StreamingFile {
 	return &virtualFile{
-		virtualEntry: virtualEntry{
-			name:      name,
-			mode:      defaultPermissions,
-			modTime:   mtime,
-			birthTime: btime,
-		},
-		reader: reader,
+		name:      name,
+		mode:      defaultPermissions,
+		modTime:   mtime,
+		birthTime: btime,
+		reader:    reader,
 	}
 }
 

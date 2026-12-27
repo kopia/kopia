@@ -159,6 +159,7 @@ func (d *ignoreDirectory) BirthTime() time.Time {
 	if ewb, ok := d.Directory.(fs.EntryWithBirthTime); ok {
 		return ewb.BirthTime()
 	}
+
 	return time.Time{}
 }
 

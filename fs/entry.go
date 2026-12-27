@@ -48,6 +48,7 @@ func GetBirthTime(e Entry) time.Time {
 	if ewb, ok := e.(EntryWithBirthTime); ok {
 		return ewb.BirthTime()
 	}
+
 	return time.Time{}
 }
 

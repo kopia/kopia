@@ -2050,7 +2050,7 @@ func TestUpload_BirthTime_StreamingFile(t *testing.T) {
 
 	validBtime := time.Date(2020, 1, 15, 10, 30, 0, 0, time.UTC)
 	mtime := time.Date(2021, 1, 2, 3, 4, 5, 0, time.UTC)
-	content := []byte("streaming content")
+	data := []byte("streaming content")
 
 	u := NewUploader(th.repo)
 	u.ForceHashPercentage = 0
@@ -2060,7 +2060,7 @@ func TestUpload_BirthTime_StreamingFile(t *testing.T) {
 
 	// First upload - birthtime should be captured.
 	staticRoot := virtualfs.NewStaticDirectory("rootdir", []fs.Entry{
-		virtualfs.StreamingFileWithBirthTimeFromReader("stream.txt", validBtime, mtime, io.NopCloser(bytes.NewReader(content))),
+		virtualfs.StreamingFileWithBirthTimeFromReader("stream.txt", validBtime, mtime, io.NopCloser(bytes.NewReader(data))),
 	})
 
 	s1, err := u.Upload(ctx, staticRoot, policyTree, snapshot.SourceInfo{})
@@ -2071,7 +2071,7 @@ func TestUpload_BirthTime_StreamingFile(t *testing.T) {
 
 	// Second upload with previous manifest (triggers cached streaming file path).
 	staticRoot = virtualfs.NewStaticDirectory("rootdir", []fs.Entry{
-		virtualfs.StreamingFileWithBirthTimeFromReader("stream.txt", validBtime, mtime, io.NopCloser(bytes.NewReader(content))),
+		virtualfs.StreamingFileWithBirthTimeFromReader("stream.txt", validBtime, mtime, io.NopCloser(bytes.NewReader(data))),
 	})
 
 	s2, err := u.Upload(ctx, staticRoot, policyTree, snapshot.SourceInfo{}, s1)

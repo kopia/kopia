@@ -132,13 +132,13 @@ func TestStreamingFileBirthTime(t *testing.T) {
 	data := []byte("data")
 
 	f1 := StreamingFileFromReader("f1", io.NopCloser(bytes.NewReader(data)))
-	assert.True(t, f1.(fs.EntryWithBirthTime).BirthTime().IsZero())
+	assert.True(t, fs.GetBirthTime(f1).IsZero())
 
 	btime := time.Date(2020, 6, 15, 10, 30, 0, 0, time.UTC)
 	mtime := time.Date(2021, 1, 2, 3, 4, 5, 0, time.UTC)
 	f2 := StreamingFileWithBirthTimeFromReader("f2", btime, mtime, io.NopCloser(bytes.NewReader(data)))
 
-	assert.Equal(t, btime, f2.(fs.EntryWithBirthTime).BirthTime())
+	assert.Equal(t, btime, fs.GetBirthTime(f2))
 	assert.Equal(t, mtime, f2.ModTime())
 }
 
