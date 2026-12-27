@@ -62,11 +62,17 @@ func (e *filesystemEntry) ModTime() time.Time {
 }
 
 func (e *filesystemEntry) BirthTime() time.Time {
-	if e.btimeNanos == 0 {
+	nanos := e.btimeNanos
+	if nanos == 0 {
+		nanos = lazyBirthTime(e.fullPath())
+	}
+
+	if nanos == 0 {
 		// Birth time not available or not supported
 		return time.Time{}
 	}
-	return time.Unix(0, e.btimeNanos)
+
+	return time.Unix(0, nanos)
 }
 
 func (e *filesystemEntry) Sys() any {
