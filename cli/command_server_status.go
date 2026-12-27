@@ -12,6 +12,7 @@ import (
 type commandServerStatus struct {
 	sf serverClientFlags
 
+	jo  jsonOutput
 	out textOutput
 
 	remote bool
@@ -22,6 +23,7 @@ func (c *commandServerStatus) setup(svc appServices, parent commandParent) {
 
 	cmd.Flag("remote", "Show remote sources").BoolVar(&c.remote)
 
+	c.jo.setup(svc, cmd)
 	c.sf.setup(svc, cmd)
 	c.out.setup(svc)
 
@@ -34,12 +36,21 @@ func (c *commandServerStatus) runServerStatus(ctx context.Context, cli *apiclien
 		return errors.Wrap(err, "unable to list sources")
 	}
 
+	var jl jsonList
+
+	jl.begin(&c.jo)
+	defer jl.end()
+
 	for _, src := range status.Sources {
 		if src.Status == "REMOTE" && !c.remote {
 			continue
 		}
 
-		c.out.printStdout("%v: %v\n", src.Status, src.Source)
+		if c.jo.jsonOutput {
+			jl.emit(src)
+		} else {
+			c.out.printStdout("%v: %v\n", src.Status, src.Source)
+		}
 	}
 
 	return nil

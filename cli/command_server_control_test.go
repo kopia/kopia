@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/internal/testutil"
 	"github.com/kopia/kopia/repo/blob/throttling"
 	"github.com/kopia/kopia/tests/testenv"
@@ -80,6 +81,22 @@ func TestServerControl(t *testing.T) {
 	require.Contains(t, lines, "IDLE: test-user@test-host:"+dir1)
 	require.Contains(t, lines, "IDLE: test-user@test-host:"+dir2)
 	require.Contains(t, lines, "REMOTE: another-user@another-host:"+dir0)
+
+	t.Run("status JSON", func(t *testing.T) {
+		args := []string{"server", "status", "--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword, "--json"}
+
+		var sources []serverapi.SourceStatus
+
+		testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, args...), &sources)
+		require.Len(t, sources, 2)
+		require.ElementsMatch(t, []string{dir1, dir2}, []string{sources[0].Source.Path, sources[1].Source.Path})
+
+		testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, append(args, "--remote")...), &sources)
+		require.Len(t, sources, 3)
+		require.True(t, slices.ContainsFunc(sources, func(src serverapi.SourceStatus) bool {
+			return src.Status == "REMOTE" && src.Source.Path == dir0
+		}))
+	})
 
 	// create snapshot outside of the server
 	env.RunAndExpectSuccess(t, "snap", "create", dir3)
