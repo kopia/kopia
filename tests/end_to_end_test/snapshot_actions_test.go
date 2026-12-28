@@ -297,11 +297,6 @@ func TestSnapshotActionsEmbeddedScript(t *testing.T) {
 func TestSnapshotActionsAsyncRunsToCompletion(t *testing.T) {
 	t.Parallel()
 
-	sleepCommand := "sleep 1"
-	if runtime.GOOS == windowsOSName {
-		sleepCommand = "ping -n 2 127.0.0.1 >NUL"
-	}
-
 	for _, actionFlag := range []string{
 		"--before-snapshot-root-action",
 		"--after-snapshot-root-action",
@@ -317,16 +312,45 @@ func TestSnapshotActionsAsyncRunsToCompletion(t *testing.T) {
 			e.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", e.RepoDir, "--enable-actions")
 			defer e.RunAndExpectSuccess(t, "repo", "disconnect")
 
-			finishedFile := filepath.Join(testutil.TempDirectory(t), "finished")
-			script := tmpfileWithContents(t, sleepCommand+"\necho done>\""+finishedFile+"\"\n")
+			dir := testutil.TempDirectory(t)
+			started := filepath.Join(dir, "started")
+			release := filepath.Join(dir, "release")
+			finished := filepath.Join(dir, "finished")
 
-			e.RunAndExpectSuccess(t, "policy", "set", sharedTestDataDir1, actionFlag, script, "--persist-action-script", "--action-command-mode=async")
+			// Keep the action alive until snapshot create returns. A synchronous
+			// implementation cannot reach the release step before the action timeout.
+			body := `echo started > "$1"
+while [ ! -f "$2" ]; do sleep 0.1; done
+echo done > "$3"
+`
+			if runtime.GOOS == windowsOSName {
+				body = `@echo off
+echo started > "$1"
+:wait
+if exist "$2" goto done
+ping -n 2 127.0.0.1 >NUL
+goto wait
+:done
+echo done > "$3"
+`
+			}
+
+			script := tmpfileWithContents(t, strings.NewReplacer("$1", started, "$2", release, "$3", finished).Replace(body))
+
+			e.RunAndExpectSuccess(t, "policy", "set", sharedTestDataDir1, actionFlag, script,
+				"--persist-action-script", "--action-command-mode=async", "--action-command-timeout=15s")
 			e.RunAndExpectSuccess(t, "snapshot", "create", sharedTestDataDir1)
 
 			require.Eventually(t, func() bool {
-				_, err := os.Stat(finishedFile)
+				_, err := os.Stat(started)
 				return err == nil
-			}, 30*time.Second, 50*time.Millisecond, "asynchronous action did not finish")
+			}, 10*time.Second, 50*time.Millisecond, "asynchronous action did not start")
+			require.NoFileExists(t, finished)
+			require.NoError(t, os.WriteFile(release, nil, 0o600))
+			require.Eventually(t, func() bool {
+				_, err := os.Stat(finished)
+				return err == nil
+			}, 10*time.Second, 50*time.Millisecond, "action did not finish after release")
 		})
 	}
 }
