@@ -24,10 +24,6 @@ import (
 
 // Restoring an entry by its object ID alone must not make the target read-only or date it from 1970.
 func TestRestoreByObjectIDKeepsTargetAttributes(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX permissions")
-	}
-
 	ctx, te := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
 
 	src := mockfs.NewDirectory()
@@ -126,9 +122,18 @@ func requireAttributes(t *testing.T, path string, mode os.FileMode, notBefore ti
 
 	st, err := os.Stat(path)
 	require.NoError(t, err)
-	require.Equal(t, mode, st.Mode().Perm())
+	requireMode(t, st, mode)
 	require.False(t, st.ModTime().Before(notBefore), "%v dated %v", path, st.ModTime())
 	require.NotEqual(t, int64(0), st.ModTime().Unix(), "%v dated from the epoch", path)
+}
+
+// requireMode checks the permissions, except on Windows which has no POSIX modes.
+func requireMode(t *testing.T, st os.FileInfo, mode os.FileMode) {
+	t.Helper()
+
+	if runtime.GOOS != "windows" {
+		require.Equal(t, mode, st.Mode().Perm())
+	}
 }
 
 func requireOriginalAttributes(t *testing.T, path string, mode os.FileMode) {
@@ -136,7 +141,7 @@ func requireOriginalAttributes(t *testing.T, path string, mode os.FileMode) {
 
 	st, err := os.Stat(path)
 	require.NoError(t, err)
-	require.Equal(t, mode, st.Mode().Perm())
+	requireMode(t, st, mode)
 	require.True(t, st.ModTime().Equal(mockfs.DefaultModTime), "%v dated %v", path, st.ModTime())
 }
 
