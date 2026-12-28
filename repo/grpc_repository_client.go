@@ -798,10 +798,22 @@ func (r *grpcRepositoryClient) doWriteAsync(ctx context.Context, contentID conte
 	r.opt.OnUpload(int64(len(data)))
 
 	if _, err := inSessionWithoutRetry(ctx, r, func(ctx context.Context, sess *grpcInnerSession) (content.ID, error) {
-		r.asyncWritesMutex.Lock()
-		defer r.asyncWritesMutex.Unlock()
+		// Register before sending so Flush includes this write even if Send blocks.
+		ready := make(chan struct{})
 
-		sess.writeContentAsyncAndVerify(ctx, contentID, data, prefix, comp, r.asyncWritesWG)
+		var responses <-chan *apipb.SessionResponse
+
+		r.asyncWritesMutex.Lock()
+		r.asyncWritesWG.Go(func() error {
+			<-ready
+
+			return verifyWriteResponse(contentID, responses)
+		})
+		r.asyncWritesMutex.Unlock()
+
+		// Keep the send synchronous to preserve caller backpressure.
+		responses = sess.sendWriteRequest(ctx, data, prefix, comp)
+		close(ready)
 
 		return contentID, nil
 	}); err != nil {
@@ -850,8 +862,8 @@ func (r *grpcRepositoryClient) WriteContent(ctx context.Context, data gather.Byt
 	return contentID, nil
 }
 
-func (r *grpcInnerSession) writeContentAsyncAndVerify(ctx context.Context, contentID content.ID, data []byte, prefix content.IDPrefix, comp compression.HeaderID, eg *errgroup.Group) {
-	ch := r.sendRequest(ctx, &apipb.SessionRequest{
+func (r *grpcInnerSession) sendWriteRequest(ctx context.Context, data []byte, prefix content.IDPrefix, comp compression.HeaderID) <-chan *apipb.SessionResponse {
+	return r.sendRequest(ctx, &apipb.SessionRequest{
 		Request: &apipb.SessionRequest_WriteContent{
 			WriteContent: &apipb.WriteContentRequest{
 				Data:        data,
@@ -860,29 +872,29 @@ func (r *grpcInnerSession) writeContentAsyncAndVerify(ctx context.Context, conte
 			},
 		},
 	})
+}
 
-	eg.Go(func() error {
-		for resp := range ch {
-			switch rr := resp.GetResponse().(type) {
-			case *apipb.SessionResponse_WriteContent:
-				got, err := content.ParseID(rr.WriteContent.GetContentId())
-				if err != nil {
-					return errors.Wrap(err, "unable to parse server content ID")
-				}
-
-				if got != contentID {
-					return errors.Errorf("unexpected content ID: %v, wanted %v", got, contentID)
-				}
-
-				return nil
-
-			default:
-				return unhandledSessionResponse(resp)
+func verifyWriteResponse(contentID content.ID, ch <-chan *apipb.SessionResponse) error {
+	for resp := range ch {
+		switch rr := resp.GetResponse().(type) {
+		case *apipb.SessionResponse_WriteContent:
+			got, err := content.ParseID(rr.WriteContent.GetContentId())
+			if err != nil {
+				return errors.Wrap(err, "unable to parse server content ID")
 			}
-		}
 
-		return errNoSessionResponse()
-	})
+			if got != contentID {
+				return errors.Errorf("unexpected content ID: %v, wanted %v", got, contentID)
+			}
+
+			return nil
+
+		default:
+			return unhandledSessionResponse(resp)
+		}
+	}
+
+	return errNoSessionResponse()
 }
 
 // UpdateDescription updates the description of a connected repository.

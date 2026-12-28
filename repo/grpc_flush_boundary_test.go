@@ -133,3 +133,48 @@ func TestGRPCFlushKeepsReportingAsyncWriteError(t *testing.T) {
 		require.ErrorContains(t, r.Flush(ctx), "write failed")
 	})
 }
+
+func TestGRPCFlushRegistersWriteBeforeBlockedSend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		r, stream := newBatchTestClient()
+		stream.writes = make(chan int64) // Block Send until we read the request ID.
+
+		var cid content.ID
+
+		sent := make(chan error, 1)
+
+		go func() {
+			var err error
+
+			cid, err = r.WriteContent(ctx, gather.FromSlice([]byte("blocked")), "", content.NoCompression)
+			sent <- err
+		}()
+
+		synctest.Wait()
+
+		free := r.asyncWritesMutex.TryLock()
+		if free {
+			r.asyncWritesMutex.Unlock()
+		}
+
+		done := make(chan error, 1)
+		if free {
+			go func() { done <- r.waitForAsyncWrites() }()
+			synctest.Wait()
+		}
+
+		early := len(done) != 0
+		id := <-stream.writes
+		require.NoError(t, <-sent)
+		synctest.Wait()
+
+		beforeAck := len(done) != 0
+		stream.ackWrite(id, cid.String())
+
+		require.True(t, free, "blocked Send held asyncWritesMutex")
+		require.False(t, early, "batch completed while Send was blocked")
+		require.False(t, beforeAck, "batch completed before the write acknowledgement")
+		require.NoError(t, <-done)
+	})
+}
