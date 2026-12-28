@@ -451,6 +451,23 @@ func TestSymlinkBirthTimeRestore(t *testing.T) {
 	}
 }
 
+func TestChtimesExactBirthTimeBeforeEpoch(t *testing.T) {
+	if !restore.SupportsBirthTimeRestore() {
+		t.Skip("birth time cannot be set on this platform")
+	}
+
+	file := filepath.Join(t.TempDir(), "old.txt")
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
+
+	btime := time.Date(1965, 1, 2, 3, 4, 5, 250_000_000, time.UTC)
+	mtime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	require.NoError(t, restore.ChtimesExact(file, btime, mtime, mtime))
+
+	entry, err := localfs.NewEntry(file)
+	require.NoError(t, err)
+	require.True(t, btime.Equal(fs.GetBirthTime(entry)), "got %v, want %v", fs.GetBirthTime(entry), btime)
+}
+
 // assertTimeIsRecent verifies that a time is recent enough for the test to be valid.
 func assertTimeIsRecent(t *testing.T, timeToCheck time.Time, message string) {
 	t.Helper()

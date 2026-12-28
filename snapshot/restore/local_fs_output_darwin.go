@@ -1,10 +1,9 @@
 package restore
 
 import (
+	"encoding/binary"
 	"os"
-	"syscall"
 	"time"
-	"unsafe"
 
 	"github.com/pkg/errors"
 	"golang.org/x/sys/unix"
@@ -63,51 +62,17 @@ func setFileTimes(path string, btime, atime, mtime time.Time) error {
 	return nil
 }
 
-// macOS setattrlist structures and constants.
-const (
-	attrBitMapCount = 5
-	attrCmnCrtime   = 0x00000200
-)
-
-type attrlist struct {
-	bitmapcount uint16
-	reserved    uint16
-	commonattr  uint32
-	volattr     uint32
-	dirattr     uint32
-	fileattr    uint32
-	forkattr    uint32
-}
-
 func setBirthTime(path string, btime time.Time) error {
-	attrs := attrlist{
-		bitmapcount: attrBitMapCount,
-		commonattr:  attrCmnCrtime,
+	attrs := unix.Attrlist{
+		Bitmapcount: unix.ATTR_BIT_MAP_COUNT,
+		Commonattr:  unix.ATTR_CMN_CRTIME,
 	}
 
-	crtime := syscall.Timespec{
-		Sec:  btime.Unix(),
-		Nsec: btime.UnixNano() % 1e9,
-	}
+	// struct timespec: seconds, then nanoseconds, which must not be negative
+	var crtime []byte
 
-	pathPtr, err := unix.BytePtrFromString(path)
-	if err != nil {
-		return errors.Wrap(err, "unable to convert path to C string")
-	}
+	crtime = binary.NativeEndian.AppendUint64(crtime, uint64(btime.Unix()))       //nolint:gosec
+	crtime = binary.NativeEndian.AppendUint64(crtime, uint64(btime.Nanosecond())) //nolint:gosec
 
-	_, _, errno := unix.Syscall6(
-		unix.SYS_SETATTRLIST,
-		uintptr(unsafe.Pointer(pathPtr)),
-		uintptr(unsafe.Pointer(&attrs)),
-		uintptr(unsafe.Pointer(&crtime)),
-		unsafe.Sizeof(crtime),
-		0, // options
-		0,
-	)
-
-	if errno != 0 {
-		return errors.Wrapf(errno, "setattrlist failed for %s", path)
-	}
-
-	return nil
+	return errors.Wrapf(unix.Setattrlist(path, &attrs, crtime, 0), "setattrlist failed for %s", path)
 }
