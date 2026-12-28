@@ -37,6 +37,7 @@ func platformSpecificBirthTime(fi os.FileInfo, path string) int64 {
 	if !ok {
 		return 0
 	}
+
 	return platformSpecificBirthTimeFromStat(stat, path)
 }
 
