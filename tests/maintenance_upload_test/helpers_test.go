@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -160,10 +161,10 @@ func (s *scenario) openRepository(t *testing.T, c connection) repo.Repository {
 	return rep
 }
 
-func (s *scenario) closeRepository(tb testing.TB, rep repo.Repository) {
+func (s *scenario) closeRepository(ctx context.Context, tb testing.TB, rep repo.Repository) {
 	tb.Helper()
 
-	require.NoError(tb, rep.Close(testContext(tb)))
+	require.NoError(tb, rep.Close(ctx))
 	s.openRepositories.Add(-1)
 }
 
@@ -172,7 +173,7 @@ func (s *scenario) directSession(t *testing.T, purpose string, fn func(ctx conte
 	t.Helper()
 
 	rep := s.openRepository(t, direct)
-	defer s.closeRepository(t, rep)
+	defer s.closeRepository(testContext(t), t, rep)
 
 	return repo.DirectWriteSession(testContext(t), testutil.EnsureType[repo.DirectRepository](t, rep),
 		repo.WriteSessionOptions{Purpose: purpose}, fn)
@@ -194,18 +195,42 @@ type pendingUpload struct {
 	ctx context.Context //nolint:containedctx
 	w   repo.RepositoryWriter
 	man *snapshot.Manifest
+
+	closeOnce sync.Once
 }
 
-// openUpload opens the connection and the write session of an upload.
+// openUpload opens the connection and the write session of an upload. They are closed by
+// flushAndClose, or when the test ends if it fails before that.
 func (s *scenario) openUpload(t *testing.T, c connection) *pendingUpload {
 	t.Helper()
 
 	rep := s.openRepository(t, c)
 
 	ctx, w, err := rep.NewWriter(testContext(t), repo.WriteSessionOptions{Purpose: "upload"})
+	if err != nil {
+		s.closeRepository(testContext(t), t, rep)
+	}
+
 	require.NoError(t, err)
 
-	return &pendingUpload{rep: rep, ctx: ctx, w: w}
+	u := &pendingUpload{rep: rep, ctx: ctx, w: w}
+
+	// An open session of an API server client keeps the test server from shutting down.
+	t.Cleanup(func() { s.closeUpload(testlogging.ContextForCleanup(t), t, u) })
+
+	return u
+}
+
+// closeUpload closes the write session and the connection of the upload. Only the first
+// call has an effect.
+func (s *scenario) closeUpload(ctx context.Context, tb testing.TB, u *pendingUpload) {
+	tb.Helper()
+
+	u.closeOnce.Do(func() {
+		defer s.closeRepository(ctx, tb, u.rep)
+
+		require.NoError(tb, u.w.Close(ctx))
+	})
 }
 
 // uploadSource uploads the source directory. The snapshot is not saved.
@@ -250,8 +275,7 @@ func (s *scenario) flushAndClose(tb testing.TB, u *pendingUpload) {
 	tb.Helper()
 
 	require.NoError(tb, u.w.Flush(u.ctx))
-	require.NoError(tb, u.w.Close(u.ctx))
-	s.closeRepository(tb, u.rep)
+	s.closeUpload(u.ctx, tb, u)
 }
 
 // writeDeletedContent writes a content directly to the repository and then deletes it. Returns the content ID of the written content.
@@ -288,10 +312,12 @@ func (s *scenario) readThenWriteContent(t *testing.T, c connection, id content.I
 	t.Helper()
 
 	rep := s.openRepository(t, c)
-	defer s.closeRepository(t, rep)
+	defer s.closeRepository(testContext(t), t, rep)
 
 	ctx, w, err := rep.NewWriter(testContext(t), repo.WriteSessionOptions{Purpose: "write content again"})
 	require.NoError(t, err)
+
+	defer func() { require.NoError(t, w.Close(ctx)) }()
 
 	var rw contentReadWriter
 
@@ -308,7 +334,6 @@ func (s *scenario) readThenWriteContent(t *testing.T, c connection, id content.I
 	require.NoError(t, err)
 
 	require.NoError(t, w.Flush(ctx))
-	require.NoError(t, w.Close(ctx))
 
 	return written
 }
