@@ -365,11 +365,13 @@ func (o *FilesystemOutput) shouldUpdateTimes(local, remote fs.Entry) bool {
 		return true
 	}
 
-	if o.SkipBirthTime {
+	if o.SkipBirthTime || !SupportsBirthTimeRestore() {
 		return false
 	}
 
-	return !fs.GetBirthTime(local).Equal(fs.GetBirthTime(remote))
+	btime := fs.GetBirthTime(remote)
+
+	return !btime.IsZero() && !fs.GetBirthTime(local).Equal(btime)
 }
 
 func isWindows() bool {
