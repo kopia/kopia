@@ -218,7 +218,7 @@ func NewWildcardMatcher(pattern string, options ...Option) (matcher *WildcardMat
 						return nil, errors.Errorf("invalid pattern \"%v\": unterminated sequence, expected ']'", pattern)
 					}
 
-					if closingBracketIndex-1 <= p.pos || p.peek(closingBracketIndex-1) != ':' {
+					if closingBracketIndex <= 1 || p.peek(closingBracketIndex-1) != ':' {
 						// treat as normal
 						seq = append(seq, seqTokenRune{ch})
 						continue
