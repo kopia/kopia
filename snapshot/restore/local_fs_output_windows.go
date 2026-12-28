@@ -44,9 +44,16 @@ func ChtimesExact(path string, btime, atime, mtime time.Time) error {
 }
 
 // setFileTimes sets the creation, access, and modification times for a file or symlink on Windows.
+// A zero btime leaves the creation time unchanged.
 func setFileTimes(path string, btime, atime, mtime time.Time, isSymlink bool) error {
 	// Convert times to Windows FILETIME format
-	ftc := windows.NsecToFiletime(btime.UnixNano())
+	var ftc *windows.Filetime
+
+	if !btime.IsZero() {
+		ft := windows.NsecToFiletime(btime.UnixNano())
+		ftc = &ft
+	}
+
 	fta := windows.NsecToFiletime(atime.UnixNano())
 	ftw := windows.NsecToFiletime(mtime.UnixNano())
 
@@ -83,5 +90,5 @@ func setFileTimes(path string, btime, atime, mtime time.Time, isSymlink bool) er
 	defer windows.CloseHandle(h) //nolint:errcheck
 
 	//nolint:wrapcheck
-	return windows.SetFileTime(h, &ftc, &fta, &ftw)
+	return windows.SetFileTime(h, ftc, &fta, &ftw)
 }

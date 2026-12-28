@@ -392,6 +392,65 @@ func restoreSnapshotWithDepth(t *testing.T, ctx context.Context, rep repo.Reposi
 	require.NoError(t, err)
 }
 
+// TestSymlinkBirthTimeRestore verifies the birth time of restored symlinks, which
+// must be left alone when the snapshot has none or when it is skipped.
+func TestSymlinkBirthTimeRestore(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("symlink birth time can only be set on Windows")
+	}
+
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	sourceDir := t.TempDir()
+	sourceLink := filepath.Join(sourceDir, "link")
+
+	if err := os.Symlink("missing-target", sourceLink); err != nil {
+		t.Skipf("cannot create symlinks: %v", err)
+	}
+
+	sourceEntry, err := localfs.NewEntry(sourceLink)
+	require.NoError(t, err)
+
+	sourceBtime := fs.GetBirthTime(sourceEntry)
+
+	cases := []struct {
+		name          string
+		capture       bool
+		skipBirthTime bool
+		wantRestored  bool
+	}{
+		{name: "captured", capture: true, wantRestored: true},
+		{name: "captured but skipped", capture: true, skipBirthTime: true},
+		{name: "not captured"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := createSnapshotWithPolicy(t, ctx, env.RepositoryWriter, sourceDir, tc.capture)
+
+			root, err := snapshotfs.SnapshotRoot(env.RepositoryWriter, snap)
+			require.NoError(t, err)
+
+			output := restore.FilesystemOutput{TargetPath: t.TempDir(), OverwriteDirectories: true, SkipBirthTime: tc.skipBirthTime}
+			require.NoError(t, output.Init(ctx))
+
+			_, err = restore.Entry(ctx, env.RepositoryWriter, &output, root, restore.Options{RestoreDirEntryAtDepth: math.MaxInt32})
+			require.NoError(t, err)
+
+			restored, err := localfs.NewEntry(filepath.Join(output.TargetPath, "link"))
+			require.NoError(t, err)
+			require.True(t, sourceEntry.ModTime().Equal(restored.ModTime()))
+
+			btime := fs.GetBirthTime(restored)
+			if tc.wantRestored {
+				require.True(t, sourceBtime.Equal(btime), "got %v, want %v", btime, sourceBtime)
+				return
+			}
+
+			require.True(t, btime.After(sourceBtime), "birth time %v should be the time of the restore", btime)
+		})
+	}
+}
+
 // assertTimeIsRecent verifies that a time is recent enough for the test to be valid.
 func assertTimeIsRecent(t *testing.T, timeToCheck time.Time, message string) {
 	t.Helper()
@@ -405,12 +464,18 @@ func assertTimeIsRecent(t *testing.T, timeToCheck time.Time, message string) {
 func createSnapshot(t *testing.T, ctx context.Context, rep repo.RepositoryWriter, sourceDir string) *snapshot.Manifest {
 	t.Helper()
 
+	return createSnapshotWithPolicy(t, ctx, rep, sourceDir, true)
+}
+
+func createSnapshotWithPolicy(t *testing.T, ctx context.Context, rep repo.RepositoryWriter, sourceDir string, preserveBirthTime bool) *snapshot.Manifest {
+	t.Helper()
+
 	source, err := localfs.Directory(sourceDir)
 	require.NoError(t, err)
 
 	u := upload.NewUploader(rep)
 	policyTree := policy.BuildTree(nil, &policy.Policy{
-		UploadPolicy: policy.UploadPolicy{PreserveBirthTime: policy.NewOptionalBool(true)},
+		UploadPolicy: policy.UploadPolicy{PreserveBirthTime: policy.NewOptionalBool(policy.OptionalBool(preserveBirthTime))},
 	})
 	man, err := u.Upload(ctx, source, policyTree, snapshot.SourceInfo{
 		Path:     sourceDir,
