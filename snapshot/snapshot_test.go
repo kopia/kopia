@@ -1,11 +1,13 @@
 package snapshot_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -19,6 +21,52 @@ import (
 	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot"
 )
+
+func TestDirEntryNameEncoding(t *testing.T) {
+	// Older readers know only the original fields.
+	type legacyEntry snapshot.DirEntry
+
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"plain", "plain"},
+		{"caf\u00e9-\ufffd", "caf\u00e9-\ufffd"},
+		{"\xfe", "\ufffd"},
+		{"a\xff\xfe\u00e9", "a\ufffd\ufffd\u00e9"},
+	} {
+		t.Run(strconv.Quote(tc.name), func(t *testing.T) {
+			e := snapshot.DirEntry{Name: tc.name, Type: snapshot.EntryTypeFile, FileSize: 123}
+			data, err := json.Marshal(&e)
+			require.NoError(t, err)
+
+			byValue, err := json.Marshal(e)
+			require.NoError(t, err)
+			require.Equal(t, data, byValue)
+
+			var old legacyEntry
+			require.NoError(t, json.Unmarshal(data, &old))
+			require.Equal(t, tc.want, old.Name)
+
+			if tc.name == tc.want {
+				original, err := json.Marshal(legacyEntry(e))
+				require.NoError(t, err)
+				require.Equal(t, original, data)
+			}
+
+			var decoded snapshot.DirEntry
+			require.NoError(t, json.Unmarshal(data, &decoded))
+			require.Equal(t, e, decoded)
+		})
+	}
+}
+
+func TestDirEntryRejectsMismatchedNameBytes(t *testing.T) {
+	var e snapshot.DirEntry
+
+	err := json.Unmarshal([]byte(`{"name":"visible","nameBytes":"/w=="}`), &e)
+	require.Error(t, err)
+}
 
 func TestSnapshotsAPI(t *testing.T) {
 	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)

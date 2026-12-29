@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/pkg/errors"
 
@@ -122,6 +123,7 @@ func Entry(ctx context.Context, rep repo.Repository, output Output, rootEntry fs
 		incremental:      options.Incremental,
 		deleteExtra:      options.DeleteExtra,
 		ignoreErrors:     options.IgnoreErrors,
+		windows:          isWindows(),
 		cancel:           options.Cancel,
 		progressCallback: options.ProgressCallback,
 	}
@@ -165,6 +167,7 @@ type copier struct {
 	incremental   bool
 	deleteExtra   bool
 	ignoreErrors  bool
+	windows       bool
 	cancel        chan struct{}
 
 	progressCallback ProgressCallback
@@ -327,6 +330,12 @@ func (c *copier) deleteExtraFilesInDir(ctx context.Context, o *FilesystemOutput,
 	snapshotFiles := map[string]struct{}{}
 
 	for _, snapshotEntry := range snapshotEntries {
+		if c.unsupportedName(snapshotEntry.Name()) {
+			// A replacement name in the destination could belong to this entry.
+			// Leave this directory intact. The copy pass will report the error.
+			return nil
+		}
+
 		if snapshotEntry.IsDir() {
 			snapshotDirectories[snapshotEntry.Name()] = struct{}{}
 			continue
@@ -392,27 +401,54 @@ func validateEntryName(name string) error {
 	return nil
 }
 
+// Windows may map distinct byte sequences to the same UTF-16 filename.
+// Archive outputs can preserve the original bytes on any platform.
+func (c *copier) unsupportedName(name string) bool {
+	switch c.output.(type) {
+	case *FilesystemOutput, *ShallowFilesystemOutput:
+		return c.windows && !utf8.ValidString(name)
+	default:
+		return false
+	}
+}
+
 func (c *copier) copyDirectoryContent(ctx context.Context, d fs.Directory, targetPath string, currentdepth, maxdepth int32, onCompletion parallelwork.CallbackFunc) error {
 	entries, err := fs.GetAllEntries(ctx, d)
 	if err != nil {
 		return errors.Wrap(err, "error reading directory")
 	}
 
-	if len(entries) == 0 {
-		return onCompletion()
-	}
-
 	// Reject unsafe names before anything is enqueued, so that no entry of a
 	// crafted directory is written outside of the restore target.
+	toCopy := entries[:0]
+
 	for _, e := range entries {
 		if err := validateEntryName(e.Name()); err != nil {
 			return errors.Wrapf(err, "error restoring directory %q", targetPath)
 		}
+
+		if c.unsupportedName(e.Name()) {
+			err := errors.Errorf("cannot restore %q on Windows: invalid UTF-8", path.Join(targetPath, e.Name()))
+			if !c.ignoreErrors {
+				return err
+			}
+
+			c.stats.IgnoredErrorCount.Add(1)
+			log(ctx).Errorf("ignored error %v", err)
+
+			continue
+		}
+
+		toCopy = append(toCopy, e)
 	}
 
-	onItemCompletion := parallelwork.OnNthCompletion(len(entries), onCompletion)
+	if len(toCopy) == 0 {
+		return onCompletion()
+	}
 
-	for _, e := range entries {
+	onItemCompletion := parallelwork.OnNthCompletion(len(toCopy), onCompletion)
+
+	for _, e := range toCopy {
 		if e.IsDir() {
 			c.stats.EnqueuedDirCount.Add(1)
 			// enqueue directories first, so that we quickly determine the total number and size of items.
