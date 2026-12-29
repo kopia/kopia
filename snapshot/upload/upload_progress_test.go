@@ -1,6 +1,7 @@
 package upload
 
 import (
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,5 +13,6 @@ func TestCountingUploadProgressSnapshotUploadedBytes(t *testing.T) {
 	progress.UploadedBytes(100)
 	progress.UploadedBytes(200)
 
-	require.EqualValues(t, 300, progress.Snapshot().TotalUploadedBytes)
+	snapshot := progress.Snapshot()
+	require.Equal(t, int64(300), atomic.LoadInt64(&snapshot.TotalUploadedBytes))
 }
