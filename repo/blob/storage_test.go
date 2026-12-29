@@ -177,6 +177,20 @@ func TestDeleteMultiple(t *testing.T) {
 		"foo": []byte{1, 2, 3},
 		"baz": []byte{1, 2, 5},
 	}, data)
+
+	// Non-positive parallelism must not deadlock (0) or panic (<0); it is
+	// clamped to 1, matching IterateAllPrefixesInParallel.
+	for _, parallelism := range []int{0, -1} {
+		data := blobtesting.DataMap{
+			"foo": []byte{1, 2, 3},
+			"bar": []byte{1, 2, 4},
+		}
+
+		st := blobtesting.NewMapStorage(data, nil, nil)
+
+		require.NoError(t, blob.DeleteMultiple(context.Background(), st, []blob.ID{"bar"}, parallelism))
+		require.Equal(t, blobtesting.DataMap{"foo": []byte{1, 2, 3}}, data)
+	}
 }
 
 func TestMetadataJSONString(t *testing.T) {
