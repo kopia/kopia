@@ -1,6 +1,8 @@
 package snapshotfs
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -91,4 +93,39 @@ func TestAddEntry(t *testing.T) {
 			require.True(t, builder.summary.MaxModTime.Equal(tc.expected.MaxModTime), "MaxModTime mismatch: got %v, want %v", builder.summary.MaxModTime, tc.expected.MaxModTime)
 		})
 	}
+}
+
+func TestBuildCapsFailedEntries(t *testing.T) {
+	now := fs.UTCTimestamp(time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC).Unix())
+	errRead := errors.New("access is denied")
+
+	// Child directory with more failures than fs.MaxFailedEntriesPerDirectorySummary.
+	child := &DirManifestBuilder{}
+	for i := range 25 {
+		child.AddFailedEntry(fmt.Sprintf("child/file-%02d.txt", i), true, errRead)
+	}
+
+	childManifest := child.Build(now, "")
+	require.Equal(t, 25, childManifest.Summary.IgnoredErrorCount)
+	require.Len(t, childManifest.Summary.FailedEntries, fs.MaxFailedEntriesPerDirectorySummary)
+	require.Equal(t, "child/file-00.txt", childManifest.Summary.FailedEntries[0].EntryPath)
+
+	// Parent directory merging child summaries and its own failures must also cap FailedEntries.
+	parent := &DirManifestBuilder{}
+	parent.AddEntry(&snapshot.DirEntry{
+		Name:       "child",
+		Type:       snapshot.EntryTypeDirectory,
+		DirSummary: childManifest.Summary,
+		ModTime:    now,
+	})
+
+	for i := range 20 {
+		parent.AddFailedEntry(fmt.Sprintf("a-parent-%02d.txt", i), false, errRead)
+	}
+
+	parentManifest := parent.Build(now, "")
+	require.Equal(t, 25, parentManifest.Summary.IgnoredErrorCount)
+	require.Equal(t, 20, parentManifest.Summary.FatalErrorCount)
+	require.Len(t, parentManifest.Summary.FailedEntries, fs.MaxFailedEntriesPerDirectorySummary)
+	require.Equal(t, "a-parent-00.txt", parentManifest.Summary.FailedEntries[0].EntryPath)
 }

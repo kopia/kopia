@@ -99,7 +99,8 @@ func (b *DirManifestBuilder) Build(dirModTime fs.UTCTimestamp, incompleteReason 
 
 	s.IncompleteReason = incompleteReason
 
-	b.summary.FailedEntries = sortedTopFailures(b.summary.FailedEntries)
+	s.FailedEntries = sortedTopFailures(s.FailedEntries)
+	b.summary.FailedEntries = s.FailedEntries
 
 	// sort the result, directories first, then non-directories, ordered by name
 	sort.Slice(b.entries, func(i, j int) bool {
