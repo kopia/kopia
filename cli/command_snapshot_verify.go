@@ -10,6 +10,7 @@ import (
 	"github.com/kopia/kopia/internal/defaults"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
+	"github.com/kopia/kopia/repo/content"
 	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/snapshotfs"
@@ -54,6 +55,9 @@ func (c *commandSnapshotVerify) setup(svc appServices, parent commandParent) {
 }
 
 func (c *commandSnapshotVerify) run(ctx context.Context, rep repo.Repository) error {
+	// Verification must read the repository copy, not the local cache,
+	// otherwise damage in the repository can go unnoticed.
+	ctx = content.WithCacheBypass(ctx)
 	if c.verifyCommandAllSources {
 		log(ctx).Error("DEPRECATED: --all-sources flag has no effect and is the default when no sources are provided.")
 	}

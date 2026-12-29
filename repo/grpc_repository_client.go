@@ -708,6 +708,13 @@ func unhandledSessionResponse(resp *apipb.SessionResponse) error {
 }
 
 func (r *grpcRepositoryClient) GetContent(ctx context.Context, contentID content.ID) ([]byte, error) {
+	if content.CacheBypassed(ctx) {
+		// Verification reads must not be satisfied by the local cache.
+		return maybeRetry(ctx, r, func(ctx context.Context, sess *grpcInnerSession) ([]byte, error) {
+			return sess.GetContent(ctx, contentID)
+		})
+	}
+
 	var b gather.WriteBuffer
 	defer b.Close()
 

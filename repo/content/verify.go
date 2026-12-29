@@ -36,6 +36,10 @@ type VerifyProgressStats struct {
 
 // VerifyContents checks whether contents are backed by valid blobs.
 func (bm *WriteManager) VerifyContents(ctx context.Context, o VerifyOptions) error {
+	// Verification must read the repository copy, not the local cache,
+	// otherwise damage in the repository can go unnoticed.
+	ctx = WithCacheBypass(ctx)
+
 	var v contentVerifier
 
 	return v.verifyContents(ctx, bm, o)
