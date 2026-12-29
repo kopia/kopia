@@ -76,7 +76,15 @@ type grpcRepositoryClient struct {
 	// +checklocks:innerSessionMutex
 	innerSessionAttemptCount int
 
+	asyncWritesMutex sync.Mutex
+
+	// +checklocks:asyncWritesMutex
 	asyncWritesWG *errgroup.Group
+
+	asyncFlushMutex sync.Mutex
+
+	// +checklocks:asyncFlushMutex
+	asyncWriteErr error
 
 	*immutableServerRepositoryParameters
 
@@ -537,8 +545,27 @@ func (r *grpcRepositoryClient) Refresh(_ context.Context) error {
 	return nil
 }
 
+// waitForAsyncWrites waits for writes registered before the group swap.
+// Serialize waiters so a later flush cannot skip an earlier batch.
+func (r *grpcRepositoryClient) waitForAsyncWrites() error {
+	r.asyncFlushMutex.Lock()
+	defer r.asyncFlushMutex.Unlock()
+
+	r.asyncWritesMutex.Lock()
+	pending := r.asyncWritesWG
+	r.asyncWritesWG = new(errgroup.Group)
+	r.asyncWritesMutex.Unlock()
+
+	// Preserve the first asynchronous write error for the writer's lifetime.
+	if err := pending.Wait(); err != nil && r.asyncWriteErr == nil {
+		r.asyncWriteErr = err
+	}
+
+	return r.asyncWriteErr
+}
+
 func (r *grpcRepositoryClient) Flush(ctx context.Context) error {
-	if err := r.asyncWritesWG.Wait(); err != nil {
+	if err := r.waitForAsyncWrites(); err != nil {
 		return errors.Wrap(err, "error waiting for async writes")
 	}
 
@@ -771,7 +798,23 @@ func (r *grpcRepositoryClient) doWriteAsync(ctx context.Context, contentID conte
 	r.opt.OnUpload(int64(len(data)))
 
 	if _, err := inSessionWithoutRetry(ctx, r, func(ctx context.Context, sess *grpcInnerSession) (content.ID, error) {
-		sess.writeContentAsyncAndVerify(ctx, contentID, data, prefix, comp, r.asyncWritesWG)
+		// Register before sending so Flush includes this write even if Send blocks.
+		ready := make(chan struct{})
+
+		var responses <-chan *apipb.SessionResponse
+
+		r.asyncWritesMutex.Lock()
+		r.asyncWritesWG.Go(func() error {
+			<-ready
+
+			return verifyWriteResponse(contentID, responses)
+		})
+		r.asyncWritesMutex.Unlock()
+
+		// Keep the send synchronous to preserve caller backpressure.
+		responses = sess.sendWriteRequest(ctx, data, prefix, comp)
+		close(ready)
+
 		return contentID, nil
 	}); err != nil {
 		return err
@@ -819,8 +862,8 @@ func (r *grpcRepositoryClient) WriteContent(ctx context.Context, data gather.Byt
 	return contentID, nil
 }
 
-func (r *grpcInnerSession) writeContentAsyncAndVerify(ctx context.Context, contentID content.ID, data []byte, prefix content.IDPrefix, comp compression.HeaderID, eg *errgroup.Group) {
-	ch := r.sendRequest(ctx, &apipb.SessionRequest{
+func (r *grpcInnerSession) sendWriteRequest(ctx context.Context, data []byte, prefix content.IDPrefix, comp compression.HeaderID) <-chan *apipb.SessionResponse {
+	return r.sendRequest(ctx, &apipb.SessionRequest{
 		Request: &apipb.SessionRequest_WriteContent{
 			WriteContent: &apipb.WriteContentRequest{
 				Data:        data,
@@ -829,29 +872,29 @@ func (r *grpcInnerSession) writeContentAsyncAndVerify(ctx context.Context, conte
 			},
 		},
 	})
+}
 
-	eg.Go(func() error {
-		for resp := range ch {
-			switch rr := resp.GetResponse().(type) {
-			case *apipb.SessionResponse_WriteContent:
-				got, err := content.ParseID(rr.WriteContent.GetContentId())
-				if err != nil {
-					return errors.Wrap(err, "unable to parse server content ID")
-				}
-
-				if got != contentID {
-					return errors.Errorf("unexpected content ID: %v, wanted %v", got, contentID)
-				}
-
-				return nil
-
-			default:
-				return unhandledSessionResponse(resp)
+func verifyWriteResponse(contentID content.ID, ch <-chan *apipb.SessionResponse) error {
+	for resp := range ch {
+		switch rr := resp.GetResponse().(type) {
+		case *apipb.SessionResponse_WriteContent:
+			got, err := content.ParseID(rr.WriteContent.GetContentId())
+			if err != nil {
+				return errors.Wrap(err, "unable to parse server content ID")
 			}
-		}
 
-		return errNoSessionResponse()
-	})
+			if got != contentID {
+				return errors.Errorf("unexpected content ID: %v, wanted %v", got, contentID)
+			}
+
+			return nil
+
+		default:
+			return unhandledSessionResponse(resp)
+		}
+	}
+
+	return errNoSessionResponse()
 }
 
 // UpdateDescription updates the description of a connected repository.
