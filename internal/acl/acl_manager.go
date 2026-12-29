@@ -110,11 +110,6 @@ func LoadEntries(ctx context.Context, rep repo.Repository, old []*Entry) ([]*Ent
 }
 
 // AddACL validates and adds the specified ACL entry to the repository.
-//
-// The caller's entry is not modified: the new ManifestID is recorded on a
-// copy. Callers may pass shared entries (e.g. auth.DefaultACLs, installed
-// from parallel tests), and writing ManifestID back into the caller's
-// struct would race between them.
 func AddACL(ctx context.Context, w repo.RepositoryWriter, e *Entry, overwrite bool) error {
 	if err := e.Validate(); err != nil {
 		return errors.Wrap(err, "error validating ACL")
