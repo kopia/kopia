@@ -132,14 +132,16 @@ func AddACL(ctx context.Context, w repo.RepositoryWriter, e *Entry, overwrite bo
 		}
 	}
 
+	entry := *e
+
 	manifestID, err := w.PutManifest(ctx, map[string]string{
 		manifest.TypeLabelKey: aclManifestType,
-	}, e)
+	}, &entry)
 	if err != nil {
 		return errors.Wrap(err, "error writing manifest")
 	}
 
-	e.ManifestID = manifestID
+	entry.ManifestID = manifestID
 
 	return nil
 }
