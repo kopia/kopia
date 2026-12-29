@@ -63,12 +63,12 @@ Some cloud storage solutions provide the ability to generate restricted access k
 
 #### Backblaze
   * Backblaze does not allow creation of an application key with restricted permission from the website.  Instead, you must use the cli-application to generate a restricted key.
-    * Download the appropriate CLI application from [Backblaze](https://www.backblaze.com/b2/docs/quick_command_line.html)
+    * Download the appropriate CLI application from [Backblaze](https://www.backblaze.com/docs/cloud-storage-command-line-tools)
     * Generate a new master API key on the [website](https://secure.backblaze.com/app_keys.htm)
     * Set the following environment variables from your Master API key
       * B2_APPLICATION_KEY_ID=xxxxxxxxxxxxxxxxxxxxxxxxx
       * B2_APPLICATION_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-    * Run: `b2 create-key --bucket <bucket-name> <key-name> listBuckets,readBuckets,listFiles,readFiles,writeFiles,readBucketEncryption,readBucketReplications,readBucketRetentions,readFileRetentions,writeFileRetentions,readFileLegalHolds`
+    * Run: `b2 key create --bucket <bucket-name> <key-name> listBuckets,readBuckets,listFiles,readFiles,writeFiles,readBucketEncryption,readBucketReplications,readBucketRetentions,readFileRetentions,writeFileRetentions,readFileLegalHolds`
     * The resulting string contains the restricted application key and password...you will need this for Kopia
     * Disconnect and reconnect your existing Kopia repo using the new key (or create a new bucket using this key)
     * Re-generate your API master API key (to deactivate the one you just used)
