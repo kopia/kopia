@@ -294,17 +294,18 @@ func (p *CountingUploadProgress) Snapshot() Counters {
 	defer p.mu.Unlock()
 
 	return Counters{
-		TotalCachedFiles:  atomic.LoadInt32(&p.counters.TotalCachedFiles),
-		TotalHashedFiles:  atomic.LoadInt32(&p.counters.TotalHashedFiles),
-		TotalCachedBytes:  atomic.LoadInt64(&p.counters.TotalCachedBytes),
-		TotalHashedBytes:  atomic.LoadInt64(&p.counters.TotalHashedBytes),
-		EstimatedBytes:    atomic.LoadInt64(&p.counters.EstimatedBytes),
-		EstimatedFiles:    atomic.LoadInt64(&p.counters.EstimatedFiles),
-		IgnoredErrorCount: atomic.LoadInt32(&p.counters.IgnoredErrorCount),
-		FatalErrorCount:   atomic.LoadInt32(&p.counters.FatalErrorCount),
-		CurrentDirectory:  p.counters.CurrentDirectory,
-		LastErrorPath:     p.counters.LastErrorPath,
-		LastError:         p.counters.LastError,
+		TotalCachedFiles:   atomic.LoadInt32(&p.counters.TotalCachedFiles),
+		TotalHashedFiles:   atomic.LoadInt32(&p.counters.TotalHashedFiles),
+		TotalCachedBytes:   atomic.LoadInt64(&p.counters.TotalCachedBytes),
+		TotalHashedBytes:   atomic.LoadInt64(&p.counters.TotalHashedBytes),
+		TotalUploadedBytes: atomic.LoadInt64(&p.counters.TotalUploadedBytes),
+		EstimatedBytes:     atomic.LoadInt64(&p.counters.EstimatedBytes),
+		EstimatedFiles:     atomic.LoadInt64(&p.counters.EstimatedFiles),
+		IgnoredErrorCount:  atomic.LoadInt32(&p.counters.IgnoredErrorCount),
+		FatalErrorCount:    atomic.LoadInt32(&p.counters.FatalErrorCount),
+		CurrentDirectory:   p.counters.CurrentDirectory,
+		LastErrorPath:      p.counters.LastErrorPath,
+		LastError:          p.counters.LastError,
 	}
 }
 
