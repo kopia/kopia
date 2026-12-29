@@ -142,8 +142,13 @@ function showRepoWindow(repositoryID) {
     // schedule another attempt in 0.5s
     if (repositoryWindows[repositoryID]) {
       setTimeout(() => {
+        const w = repositoryWindows[repositoryID];
+        if (!w) {
+          return;
+        }
+
         log.info("reloading");
-        repositoryWindows[repositoryID].loadURL(
+        w.loadURL(
           serverForRepo(repositoryID).getServerAddress() +
             "/?ts=" +
             new Date().valueOf(),
@@ -602,7 +607,7 @@ function showRepoNotification(e) {
     urgency: urgency,
   });
 
-  notification.on("click", () => showRepoWindow(e.repositoryID));
+  notification.on("click", () => showRepoWindow(e.repoID));
   notification.show();
 }
 
