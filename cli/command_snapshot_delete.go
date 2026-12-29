@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alecthomas/kingpin/v2"
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/repo"
@@ -25,24 +26,37 @@ func (c *commandSnapshotDelete) setup(svc appServices, parent commandParent) {
 	cmd.Flag("delete", "Confirm deletion").BoolVar(&c.snapshotDeleteConfirm)
 	// hidden flag for backwards compatibility
 	cmd.Flag("unsafe-ignore-source", "Alias for --delete").Hidden().BoolVar(&c.snapshotDeleteConfirm)
-	cmd.Action(svc.repositoryWriterActionWithMaintenance(c.run))
+	preview := svc.repositoryReaderAction(func(ctx context.Context, rep repo.Repository) error {
+		return c.run(ctx, rep, nil)
+	})
+	remove := svc.repositoryWriterActionWithMaintenance(func(ctx context.Context, rep repo.RepositoryWriter) error {
+		return c.run(ctx, rep, rep.DeleteManifest)
+	})
+	cmd.Action(func(pc *kingpin.ParseContext) error {
+		if c.snapshotDeleteConfirm {
+			return remove(pc)
+		}
+		return preview(pc)
+	})
 }
 
-func (c *commandSnapshotDelete) run(ctx context.Context, rep repo.RepositoryWriter) error {
+type deleteSnapshotManifest func(context.Context, manifest.ID) error
+
+func (c *commandSnapshotDelete) run(ctx context.Context, rep repo.Repository, remove deleteSnapshotManifest) error {
 	if c.snapshotDeleteAllSnapshotsForSource {
-		return c.snapshotDeleteSources(ctx, rep)
+		return c.snapshotDeleteSources(ctx, rep, remove)
 	}
 
 	for _, id := range c.snapshotDeleteIDs {
 		m, err := snapshot.LoadSnapshot(ctx, rep, manifest.ID(id))
 		if err == nil {
 			// snapshot found by manifest ID, delete it directly.
-			if err = c.deleteSnapshot(ctx, rep, m); err != nil {
+			if err = c.deleteSnapshot(ctx, m, remove); err != nil {
 				return errors.Wrapf(err, "error deleting %v", id)
 			}
 		} else if !errors.Is(err, snapshot.ErrSnapshotNotFound) {
 			return errors.Wrapf(err, "error loading snapshot %v", id)
-		} else if err := c.deleteSnapshotsByRootObjectID(ctx, rep, id); err != nil {
+		} else if err := c.deleteSnapshotsByRootObjectID(ctx, rep, id, remove); err != nil {
 			return errors.Wrapf(err, "error deleting snapshots by root ID %v", id)
 		}
 	}
@@ -50,7 +64,7 @@ func (c *commandSnapshotDelete) run(ctx context.Context, rep repo.RepositoryWrit
 	return nil
 }
 
-func (c *commandSnapshotDelete) snapshotDeleteSources(ctx context.Context, rep repo.RepositoryWriter) error {
+func (c *commandSnapshotDelete) snapshotDeleteSources(ctx context.Context, rep repo.Repository, remove deleteSnapshotManifest) error {
 	for _, source := range c.snapshotDeleteIDs {
 		si, err := snapshot.ParseSourceInfo(source, rep.ClientOptions().Hostname, rep.ClientOptions().Username)
 		if err != nil {
@@ -72,7 +86,7 @@ func (c *commandSnapshotDelete) snapshotDeleteSources(ctx context.Context, rep r
 		}
 
 		for _, m := range manifests {
-			if err := c.deleteSnapshot(ctx, rep, m); err != nil {
+			if err := c.deleteSnapshot(ctx, m, remove); err != nil {
 				return errors.Wrap(err, "error deleting")
 			}
 		}
@@ -81,20 +95,20 @@ func (c *commandSnapshotDelete) snapshotDeleteSources(ctx context.Context, rep r
 	return nil
 }
 
-func (c *commandSnapshotDelete) deleteSnapshot(ctx context.Context, rep repo.RepositoryWriter, m *snapshot.Manifest) error {
+func (c *commandSnapshotDelete) deleteSnapshot(ctx context.Context, m *snapshot.Manifest, remove deleteSnapshotManifest) error {
 	desc := fmt.Sprintf("snapshot %v of %v at %v", m.ID, m.Source, formatTimestamp(m.StartTime.ToTime()))
 
-	if !c.snapshotDeleteConfirm {
+	if remove == nil {
 		log(ctx).Infof("Would delete %v (pass --delete to confirm)", desc)
 		return nil
 	}
 
 	log(ctx).Infof("Deleting %v...", desc)
 
-	return errors.Wrap(rep.DeleteManifest(ctx, m.ID), "error deleting manifest")
+	return errors.Wrap(remove(ctx, m.ID), "error deleting manifest")
 }
 
-func (c *commandSnapshotDelete) deleteSnapshotsByRootObjectID(ctx context.Context, rep repo.RepositoryWriter, rootID string) error {
+func (c *commandSnapshotDelete) deleteSnapshotsByRootObjectID(ctx context.Context, rep repo.Repository, rootID string, remove deleteSnapshotManifest) error {
 	rootOID, err := object.ParseID(rootID)
 	if err != nil {
 		return errors.Wrapf(err, "invalid object ID")
@@ -110,7 +124,7 @@ func (c *commandSnapshotDelete) deleteSnapshotsByRootObjectID(ctx context.Contex
 	}
 
 	for _, m := range manifests {
-		if err := c.deleteSnapshot(ctx, rep, m); err != nil {
+		if err := c.deleteSnapshot(ctx, m, remove); err != nil {
 			return errors.Wrap(err, "error deleting")
 		}
 	}
