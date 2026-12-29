@@ -28,7 +28,8 @@ func ScrubSensitiveData(v reflect.Value) reflect.Value {
 			} else if sf.IsExported() {
 				switch fv.Kind() {
 				case reflect.Pointer:
-					if !fv.IsNil() {
+					// Pointers to scalars, such as *int, have no fields to scrub.
+					if !fv.IsNil() && fv.Elem().Kind() == reflect.Struct {
 						fv = ScrubSensitiveData(fv.Elem()).Addr()
 					}
 
