@@ -83,7 +83,7 @@ func startDockerMinioOrSkip(t *testing.T, minioConfigDir string) string {
 		"-e", "MINIO_ROOT_PASSWORD="+minioRootSecretAccessKey,
 		"-e", "MINIO_REGION_NAME="+minioRegion,
 		"-v", minioConfigDir+":/root/.minio",
-		"-d", "minio/minio", "server", "/data")
+		"-d", "pgsty/minio", "server", "/data")
 	endpoint := testutil.GetContainerMappedPortAddress(t, containerID, "9000")
 
 	t.Logf("endpoint: %v", endpoint)
