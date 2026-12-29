@@ -266,8 +266,9 @@ func (gdrive *gdriveStorage) ListBlobs(ctx context.Context, prefix blob.ID, call
 			blobID := toblobID(file.Name)
 			gdrive.fileIDCache.BlindPut(blobID, file.Id)
 
+			// The query can return names that don't match the full prefix, so skip only this file.
 			if !matchesPrefix(blobID, prefix) {
-				return nil
+				continue
 			}
 
 			// Mark blob as visited.
@@ -289,7 +290,7 @@ func (gdrive *gdriveStorage) ListBlobs(ctx context.Context, prefix blob.ID, call
 	query := fmt.Sprintf("'%s' in parents and mimeType = '%s' and trashed = false", gdrive.folderID, blobMimeType)
 	if prefix != "" {
 		// Drive API uses `contains` operator for prefix matches: https://developers.google.com/drive/api/v3/reference/query-ref
-		query = fmt.Sprintf("'%s' in parents and name contains '%s' and mimeType = '%s'", gdrive.folderID, capPrefix(prefix), blobMimeType)
+		query = fmt.Sprintf("'%s' in parents and name contains '%s' and mimeType = '%s' and trashed = false", gdrive.folderID, capPrefix(prefix), blobMimeType)
 
 		// Populate unvisited cache.
 		gdrive.fileIDCache.VisitBlobChanges(func(blobID blob.ID, fileID string) {
