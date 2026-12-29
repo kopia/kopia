@@ -196,6 +196,7 @@ func TestErrorCases(t *testing.T) {
 		{"[[:alnum"},
 		{"[[:alnum:]"},
 		{"[[:foobar:]]"},
+		{"abcdef[[:foobar:]]"},
 	}
 
 	for i, tc := range cases {
@@ -327,6 +328,17 @@ func TestCharacterClasses(t *testing.T) {
 		{"[[:xdigit:]]", " ", false, false},
 		{"[[:xdigit:]]", "G", false, false},
 		{"[[:xdigit:]]", "\n", false, false},
+
+		// Character classes preceded by other characters
+		{"file[[:digit:]].txt", "file5.txt", true, true},
+		{"file[[:digit:]].txt", "filex.txt", false, false},
+		{"file[[:digit:]].txt", "file:].txt", false, false},
+		{"log-[[:digit:]][[:digit:]].txt", "log-12.txt", true, true},
+		{"log-[[:digit:]][[:digit:]].txt", "log-1a.txt", false, false},
+		{"report[[:upper:]]", "reportQ", true, true},
+		{"report[[:upper:]]", "reportq", false, true},
+		{"build[[:alnum:]]/", "src/build7/", true, true},
+		{"build[[:alnum:]]/", "src/build7", false, false},
 	}
 
 	testHelper(t, cases)
