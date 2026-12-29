@@ -294,6 +294,67 @@ func TestSnapshotActionsEmbeddedScript(t *testing.T) {
 	e.RunAndExpectFailure(t, "snapshot", "create", sharedTestDataDir1)
 }
 
+func TestSnapshotActionsAsyncRunsToCompletion(t *testing.T) {
+	t.Parallel()
+
+	for _, actionFlag := range []string{
+		"--before-snapshot-root-action",
+		"--after-snapshot-root-action",
+		"--before-folder-action",
+		"--after-folder-action",
+	} {
+		t.Run(actionFlag, func(t *testing.T) {
+			t.Parallel()
+
+			runner := testenv.NewInProcRunner(t)
+			e := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, runner)
+
+			e.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", e.RepoDir, "--enable-actions")
+			defer e.RunAndExpectSuccess(t, "repo", "disconnect")
+
+			dir := testutil.TempDirectory(t)
+			started := filepath.Join(dir, "started")
+			release := filepath.Join(dir, "release")
+			finished := filepath.Join(dir, "finished")
+
+			// Keep the action alive until snapshot create returns. A synchronous
+			// implementation cannot reach the release step before the action timeout.
+			body := `echo started > "$1"
+while [ ! -f "$2" ]; do sleep 0.1; done
+echo done > "$3"
+`
+			if runtime.GOOS == windowsOSName {
+				body = `@echo off
+echo started > "$1"
+:wait
+if exist "$2" goto done
+ping -n 2 127.0.0.1 >NUL
+goto wait
+:done
+echo done > "$3"
+`
+			}
+
+			script := tmpfileWithContents(t, strings.NewReplacer("$1", started, "$2", release, "$3", finished).Replace(body))
+
+			e.RunAndExpectSuccess(t, "policy", "set", sharedTestDataDir1, actionFlag, script,
+				"--persist-action-script", "--action-command-mode=async", "--action-command-timeout=15s")
+			e.RunAndExpectSuccess(t, "snapshot", "create", sharedTestDataDir1)
+
+			require.Eventually(t, func() bool {
+				_, err := os.Stat(started)
+				return err == nil
+			}, 10*time.Second, 50*time.Millisecond, "asynchronous action did not start")
+			require.NoFileExists(t, finished)
+			require.NoError(t, os.WriteFile(release, nil, 0o600))
+			require.Eventually(t, func() bool {
+				_, err := os.Stat(finished)
+				return err == nil
+			}, 10*time.Second, 50*time.Millisecond, "action did not finish after release")
+		})
+	}
+}
+
 func TestSnapshotActionsEnable(t *testing.T) {
 	t.Parallel()
 
