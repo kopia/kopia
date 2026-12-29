@@ -289,6 +289,69 @@ func TestNextSnapshotTime(t *testing.T) {
 	}
 }
 
+func TestNextSnapshotTimeAcrossDST(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+
+	originalLocal := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = originalLocal })
+
+	p := policy.SchedulingPolicy{TimesOfDay: []policy.TimeOfDay{{Hour: 0, Minute: 30}}}
+
+	for _, tc := range []struct {
+		name  string
+		month time.Month
+		day   int
+	}{
+		{"spring forward", time.March, 8},
+		{"fall back", time.November, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2026, tc.month, tc.day, 12, 0, 0, 0, loc)
+			want := time.Date(2026, tc.month, tc.day+1, 0, 30, 0, 0, loc)
+
+			got, ok := p.NextSnapshotTime(time.Time{}, now)
+			require.True(t, ok)
+			require.Equal(t, want, got)
+		})
+	}
+}
+
+func TestNextSnapshotTimeSkippedDSTHour(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago")
+	require.NoError(t, err)
+
+	originalLocal := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = originalLocal })
+
+	// In America/Santiago, clocks spring forward from 23:59:59 on Sept 5, 2026 to 01:00:00 on Sept 6, 2026,
+	// so 00:30 on Sept 6 does not exist and time.Date normalizes it back to Sept 5 23:30.
+	now := time.Date(2026, time.September, 5, 23, 45, 0, 0, loc)
+
+	t.Run("single slot in skipped hour", func(t *testing.T) {
+		p := policy.SchedulingPolicy{TimesOfDay: []policy.TimeOfDay{{Hour: 0, Minute: 30}}}
+
+		got, ok := p.NextSnapshotTime(time.Time{}, now)
+		require.True(t, ok)
+		require.False(t, got.Before(now), "next snapshot time %v should not be before now %v", got, now)
+		require.Equal(t, time.Date(2026, time.September, 6, 1, 30, 0, 0, loc), got)
+	})
+
+	t.Run("two slots with skipped hour and upcoming slot", func(t *testing.T) {
+		p := policy.SchedulingPolicy{TimesOfDay: []policy.TimeOfDay{
+			{Hour: 0, Minute: 30},
+			{Hour: 23, Minute: 50},
+		}}
+		want := time.Date(2026, time.September, 5, 23, 50, 0, 0, loc)
+
+		got, ok := p.NextSnapshotTime(time.Time{}, now)
+		require.True(t, ok)
+		require.Equal(t, want, got)
+	})
+}
+
 func TestSortAndDedupeTimesOfDay(t *testing.T) {
 	cases := []struct {
 		input []policy.TimeOfDay
