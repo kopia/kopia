@@ -21,14 +21,17 @@ type srvMaintenance struct {
 	cancelCtx   context.CancelFunc
 	srv         maintenanceManagerServerInterface
 	wg          sync.WaitGroup
-	dr          repo.DirectRepository
+	dr          repo.DirectRepository // +checklocksignore
+
+	// refreshMu serializes refreshes of the next maintenance time, which read storage.
+	refreshMu sync.Mutex
 
 	minMaintenanceInterval time.Duration // +checklocksignore
 
 	mu sync.Mutex
-	//+checklocks:mu
+	// +checklocks:mu
 	cachedNextMaintenanceTime time.Time
-	//+checklocks:mu
+	// +checklocks:mu
 	nextMaintenanceNoEarlierThan time.Time
 }
 
@@ -80,27 +83,25 @@ func (s *srvMaintenance) refresh(ctx context.Context, notify bool) {
 		defer s.srv.refreshScheduler("maintenance schedule changed")
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// The next maintenance time is read from storage while holding refreshMu only, so that
+	// nextMaintenanceTime, which the scheduler calls, is not blocked by a stalled storage backend.
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
 
-	if err := s.refreshLocked(ctx); err != nil {
-		userLog(ctx).Debugw("unable to refresh maintenance manager", "err", err)
-	}
-}
-
-func (s *srvMaintenance) refreshLocked(ctx context.Context) error {
 	nmt, err := maintenance.TimeToAttemptNextMaintenance(ctx, s.dr)
 	if err != nil {
-		return errors.Wrap(err, "unable to get next maintenance time")
+		userLog(ctx).Debugw("unable to refresh maintenance manager", "err", errors.Wrap(err, "unable to get next maintenance time"))
+		return
 	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	if nmt.Before(s.nextMaintenanceNoEarlierThan) {
 		nmt = s.nextMaintenanceNoEarlierThan
 	}
 
 	s.cachedNextMaintenanceTime = nmt
-
-	return nil
 }
 
 func (s *srvMaintenance) nextMaintenanceTime() time.Time {
