@@ -63,7 +63,7 @@ func (o *ZipOutput) WriteFile(ctx context.Context, relativePath string, f fs.Fil
 	defer r.Close() //nolint:errcheck
 
 	h := &zip.FileHeader{
-		Name:   relativePath,
+		Name:   archiveEntryPath(relativePath, f.Name()),
 		Method: o.method,
 	}
 

@@ -77,7 +77,7 @@ func (o *TarOutput) WriteFile(ctx context.Context, relativePath string, f fs.Fil
 	defer r.Close() //nolint:errcheck
 
 	h := &tar.Header{
-		Name:     relativePath,
+		Name:     archiveEntryPath(relativePath, f.Name()),
 		ModTime:  f.ModTime(),
 		Size:     f.Size(),
 		Mode:     int64(f.Mode()),
@@ -112,7 +112,7 @@ func (o *TarOutput) CreateSymlink(ctx context.Context, relativePath string, l fs
 	}
 
 	h := &tar.Header{
-		Name:     relativePath,
+		Name:     archiveEntryPath(relativePath, l.Name()),
 		ModTime:  l.ModTime(),
 		Mode:     int64(l.Mode()),
 		Uid:      int(l.Owner().UserID),
