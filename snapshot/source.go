@@ -42,7 +42,7 @@ func ParseSourceInfo(path, hostname, username string) (SourceInfo, error) {
 		return SourceInfo{
 			UserName: path[0:p1],
 			Host:     path[p1+1 : p2],
-			Path:     path[p2+1:],
+			Path:     NormalizeSourcePath(path[p2+1:]),
 		}, nil
 	}
 
@@ -66,6 +66,6 @@ func ParseSourceInfo(path, hostname, username string) (SourceInfo, error) {
 	return SourceInfo{
 		Host:     hostname,
 		UserName: username,
-		Path:     filepath.Clean(absPath),
+		Path:     NormalizeSourcePath(filepath.Clean(absPath)),
 	}, nil
 }
