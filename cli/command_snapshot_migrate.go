@@ -209,19 +209,82 @@ func (c *commandSnapshotMigrate) migrateSinglePolicy(ctx context.Context, source
 	return errors.Wrap(policy.SetPolicy(ctx, destRepo, si, pol), "error setting policy")
 }
 
-func (c *commandSnapshotMigrate) findPreviousSnapshotManifestWithStartTime(ctx context.Context, rep repo.Repository, sourceInfo snapshot.SourceInfo, startTime fs.UTCTimestamp) (*snapshot.Manifest, error) {
-	previous, err := snapshot.ListSnapshots(ctx, rep, sourceInfo)
-	if err != nil {
-		return nil, errors.Wrap(err, "error listing previous snapshots")
-	}
-
-	for _, p := range previous {
+func findSnapshotManifestWithStartTime(snapshots []*snapshot.Manifest, startTime fs.UTCTimestamp) *snapshot.Manifest {
+	for _, p := range snapshots {
 		if p.StartTime.Equal(startTime) {
-			return p, nil
+			return p
 		}
 	}
 
-	return nil, nil
+	return nil
+}
+
+func indexCompleteSourceSnapshotsByStartTime(snapshots []*snapshot.Manifest) map[fs.UTCTimestamp]*snapshot.Manifest {
+	byStartTime := make(map[fs.UTCTimestamp]*snapshot.Manifest, len(snapshots))
+	ambiguous := map[fs.UTCTimestamp]bool{}
+
+	for _, snap := range snapshots {
+		if snap.IncompleteReason != "" {
+			continue
+		}
+
+		if _, exists := byStartTime[snap.StartTime]; exists {
+			ambiguous[snap.StartTime] = true
+			continue
+		}
+
+		byStartTime[snap.StartTime] = snap
+	}
+
+	for st := range ambiguous {
+		delete(byStartTime, st)
+	}
+
+	return byStartTime
+}
+
+func findPreviousSnapshotPairs(
+	destSnapshots []*snapshot.Manifest,
+	sourceByStartTime map[fs.UTCTimestamp]*snapshot.Manifest,
+	noLaterThan fs.UTCTimestamp,
+) []upload.PreviousSnapshotPair {
+	destCountByStartTime := make(map[fs.UTCTimestamp]int, len(destSnapshots))
+	for _, d := range destSnapshots {
+		if d.IncompleteReason == "" {
+			destCountByStartTime[d.StartTime]++
+		}
+	}
+
+	var bestDest, bestSrc *snapshot.Manifest
+
+	for _, d := range destSnapshots {
+		if d.IncompleteReason != "" || d.StartTime.After(noLaterThan) {
+			continue
+		}
+
+		if destCountByStartTime[d.StartTime] != 1 {
+			continue
+		}
+
+		src := sourceByStartTime[d.StartTime]
+		if src == nil || !d.EndTime.Equal(src.EndTime) {
+			continue
+		}
+
+		if bestDest == nil || d.StartTime.After(bestDest.StartTime) {
+			bestDest = d
+			bestSrc = src
+		}
+	}
+
+	if bestDest == nil {
+		return nil
+	}
+
+	return []upload.PreviousSnapshotPair{{
+		Dest:   bestDest,
+		Source: bestSrc,
+	}}
 }
 
 func (c *commandSnapshotMigrate) migrateSingleSource(ctx context.Context, uploader *upload.Uploader, sourceRepo repo.Repository, destRepo repo.RepositoryWriter, s snapshot.SourceInfo) error {
@@ -239,12 +302,14 @@ func (c *commandSnapshotMigrate) migrateSingleSource(ctx context.Context, upload
 		return snapshots[i].StartTime.Before(snapshots[j].StartTime)
 	})
 
+	sourceByStartTime := indexCompleteSourceSnapshotsByStartTime(snapshots)
+
 	for _, m := range c.filterSnapshotsToMigrate(snapshots) {
 		if uploader.IsCanceled() {
 			break
 		}
 
-		if err := c.migrateSingleSourceSnapshot(ctx, uploader, sourceRepo, destRepo, s, m); err != nil {
+		if err := c.migrateSingleSourceSnapshot(ctx, uploader, sourceRepo, destRepo, s, m, sourceByStartTime); err != nil {
 			return err
 		}
 	}
@@ -252,7 +317,15 @@ func (c *commandSnapshotMigrate) migrateSingleSource(ctx context.Context, upload
 	return nil
 }
 
-func (c *commandSnapshotMigrate) migrateSingleSourceSnapshot(ctx context.Context, uploader *upload.Uploader, sourceRepo repo.Repository, destRepo repo.RepositoryWriter, s snapshot.SourceInfo, m *snapshot.Manifest) error {
+func (c *commandSnapshotMigrate) migrateSingleSourceSnapshot(
+	ctx context.Context,
+	uploader *upload.Uploader,
+	sourceRepo repo.Repository,
+	destRepo repo.RepositoryWriter,
+	s snapshot.SourceInfo,
+	m *snapshot.Manifest,
+	sourceByStartTime map[fs.UTCTimestamp]*snapshot.Manifest,
+) error {
 	if m.IncompleteReason != "" {
 		log(ctx).Debugf("ignoring incomplete %v at %v", s, formatTimestamp(m.StartTime.ToTime()))
 		return nil
@@ -263,22 +336,19 @@ func (c *commandSnapshotMigrate) migrateSingleSourceSnapshot(ctx context.Context
 		return errors.Wrap(err, "error getting snapshot root entry")
 	}
 
-	existing, err := c.findPreviousSnapshotManifestWithStartTime(ctx, destRepo, m.Source, m.StartTime)
+	destSnapshots, err := snapshot.ListSnapshots(ctx, destRepo, m.Source)
 	if err != nil {
-		return err
+		return errors.Wrap(err, "error listing previous snapshots")
 	}
 
-	if existing != nil {
+	if existing := findSnapshotManifestWithStartTime(destSnapshots, m.StartTime); existing != nil {
 		log(ctx).Infof("already migrated %v at %v", s, formatTimestamp(m.StartTime.ToTime()))
 		return nil
 	}
 
 	log(ctx).Infof("migrating snapshot of %v at %v", s, formatTimestamp(m.StartTime.ToTime()))
 
-	previous, err := snapshot.FindPreviousManifests(ctx, destRepo, m.Source, &m.StartTime)
-	if err != nil {
-		return errors.Wrap(err, "unable to find previous manifests")
-	}
+	previousPairs := findPreviousSnapshotPairs(destSnapshots, sourceByStartTime, m.StartTime)
 
 	policyTree, err := policy.TreeForSource(ctx, destRepo, m.Source)
 	if err != nil {
@@ -287,7 +357,7 @@ func (c *commandSnapshotMigrate) migrateSingleSourceSnapshot(ctx context.Context
 
 	uploader.DisableIgnoreRules = !c.applyIgnoreRules
 
-	newm, err := uploader.Upload(ctx, sourceEntry, policyTree, m.Source, previous...)
+	newm, err := uploader.UploadFromRepository(ctx, sourceRepo, sourceEntry, policyTree, m.Source, previousPairs...)
 	if err != nil {
 		return errors.Wrapf(err, "error migrating snapshot %v @ %v", m.Source, m.StartTime)
 	}
