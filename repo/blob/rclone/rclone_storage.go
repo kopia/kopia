@@ -63,7 +63,16 @@ func (r *rcloneStorage) ListBlobs(ctx context.Context, blobIDPrefix blob.ID, cb 
 }
 
 func (r *rcloneStorage) GetMetadata(ctx context.Context, b blob.ID) (blob.Metadata, error) {
-	// flushing dir cache before reading blob
+	// Do not flush the dir cache before every read: on remotes with many
+	// files (e.g. Google Drive) vfs/forget makes rclone re-list the whole
+	// folder, so each read takes seconds. Only flush and retry once when
+	// the blob is not found, which may mean it was written externally and
+	// is hidden by a stale dir cache entry.
+	bm, err := r.Storage.GetMetadata(ctx, b)
+	if !errors.Is(err, blob.ErrBlobNotFound) {
+		return bm, err //nolint:wrapcheck
+	}
+
 	if err := r.forgetVFS(ctx); err != nil {
 		return blob.Metadata{}, errors.Wrap(err, "error flushing dir cache")
 	}
@@ -73,7 +82,13 @@ func (r *rcloneStorage) GetMetadata(ctx context.Context, b blob.ID) (blob.Metada
 }
 
 func (r *rcloneStorage) GetBlob(ctx context.Context, b blob.ID, offset, length int64, output blob.OutputBuffer) error {
-	// flushing dir cache before reading blob
+	// See GetMetadata: only flush the dir cache and retry once on
+	// not-found instead of before every read.
+	err := r.Storage.GetBlob(ctx, b, offset, length, output)
+	if !errors.Is(err, blob.ErrBlobNotFound) {
+		return err //nolint:wrapcheck
+	}
+
 	if err := r.forgetVFS(ctx); err != nil {
 		return errors.Wrap(err, "error flushing dir cache")
 	}
