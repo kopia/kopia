@@ -76,3 +76,43 @@ func TestEntryRestoresRegularNames(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "content", string(data))
 }
+
+func TestEntryRestoreOverHardLinkedFiles(t *testing.T) {
+	ctx := context.Background()
+	targetDir := filepath.Join(t.TempDir(), "target")
+	subDir := filepath.Join(targetDir, "sub")
+	require.NoError(t, os.MkdirAll(subDir, 0o755))
+
+	// a and b in the target are hard links of each other, but had
+	// different contents in the snapshot.
+	require.NoError(t, os.WriteFile(filepath.Join(subDir, "a"), []byte("old"), 0o644))
+	if err := os.Link(filepath.Join(subDir, "a"), filepath.Join(subDir, "b")); err != nil {
+		t.Skipf("hard links not supported: %v", err)
+	}
+
+	root := mockfs.NewDirectory()
+	sub := root.AddDir("sub", 0o755)
+	sub.AddFile("a", []byte("one"), 0o644)
+	sub.AddFile("b", []byte("two"), 0o644)
+
+	out := &FilesystemOutput{
+		TargetPath:           targetDir,
+		OverwriteDirectories: true,
+		OverwriteFiles:       true,
+		SkipOwners:           true,
+		SkipPermissions:      true,
+		SkipTimes:            true,
+	}
+	require.NoError(t, out.Init(ctx))
+
+	_, err := Entry(ctx, nil, out, root, Options{Parallel: 1, RestoreDirEntryAtDepth: math.MaxInt32})
+	require.NoError(t, err)
+
+	dataA, err := os.ReadFile(filepath.Join(subDir, "a"))
+	require.NoError(t, err)
+	require.Equal(t, "one", string(dataA))
+
+	dataB, err := os.ReadFile(filepath.Join(subDir, "b"))
+	require.NoError(t, err)
+	require.Equal(t, "two", string(dataB))
+}
