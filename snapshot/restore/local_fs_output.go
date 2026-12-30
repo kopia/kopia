@@ -418,6 +418,19 @@ func (o *FilesystemOutput) copyFileContent(ctx context.Context, targetPath strin
 		}
 
 		log(ctx).Debugf("Overwriting existing file: %v", targetPath)
+
+		if !o.WriteFilesAtomically {
+			if st, err := os.Lstat(targetPath); err == nil && st.Mode().IsRegular() {
+				// Remove the existing file instead of truncating it in place, so
+				// that other hard links to it keep their contents. Truncating
+				// would silently change every name of the file, and restoring
+				// several hard-linked names with different contents would leave
+				// them all with the contents of the last one written.
+				if err := os.Remove(targetPath); err != nil {
+					return errors.Wrap(err, "unable to remove existing file "+targetPath)
+				}
+			}
+		}
 	default:
 		return errors.Wrap(err, "failed to stat "+targetPath)
 	}
