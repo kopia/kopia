@@ -116,6 +116,12 @@ func (sm *SharedManager) getContentDataReadLocked(ctx context.Context, pp *pendi
 			// should never happen
 			return errors.Wrap(err, "error appending pending content data to buffer")
 		}
+	} else if CacheBypassed(ctx) {
+		// Verification reads must come from repository storage, not the
+		// local cache, which may hold an intact copy of damaged data.
+		if err := sm.st.GetBlob(ctx, bi.PackBlobID, int64(bi.PackOffset), int64(bi.PackedLength), &payload); err != nil {
+			return errors.Wrapf(err, "error getting content from blob %q", bi.PackBlobID)
+		}
 	} else if err := sm.getCacheForContentID(bi.ContentID).GetContent(ctx, contentCacheKeyForInfo(bi), bi.PackBlobID, int64(bi.PackOffset), int64(bi.PackedLength), &payload); err != nil {
 		return errors.Wrapf(err, "error getting cached content from blob %q", bi.PackBlobID)
 	}

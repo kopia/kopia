@@ -307,3 +307,65 @@ func TestVerifyContentToPackMapping_MissingPackQ(t *testing.T) {
 	err = bm.VerifyContents(ctx, VerifyOptions{ContentIDRange: index.AllNonPrefixedIDs})
 	require.NoError(t, err, "verification should succeed when a 'q' pack blob is missing and non-prefixed contents are verified")
 }
+
+func TestVerifyContents_BypassesContentCache(t *testing.T) {
+	data := blobtesting.DataMap{}
+	st := blobtesting.NewMapStorage(data, nil, nil)
+	ctx := testlogging.Context(t)
+
+	mp := format.MutableParameters{
+		Version:         2,
+		EpochParameters: epoch.DefaultParameters(),
+		IndexVersion:    index.Version2,
+		MaxPackSize:     1024 * 1024,
+	}
+
+	fp := mustCreateFormatProvider(t, &format.ContentFormat{
+		Hash:              "HMAC-SHA256-128",
+		Encryption:        "AES256-GCM-HMAC-SHA256",
+		HMACSecret:        []byte("test-hmac"),
+		MasterKey:         []byte("0123456789abcdef0123456789abcdef"),
+		MutableParameters: mp,
+	})
+
+	bm, err := NewManagerForTesting(ctx, st, fp, &CachingOptions{
+		CacheDirectory:         t.TempDir(),
+		ContentCacheSizeBytes:  100e6,
+		MetadataCacheSizeBytes: 100e6,
+	}, nil)
+	require.NoError(t, err)
+
+	defer bm.CloseShared(ctx) //nolint:errcheck
+
+	payload := bytes.Repeat([]byte("verify-me-"), 1000)
+	cid, err := bm.WriteContent(ctx, gather.FromSlice(payload), "", NoCompression)
+	require.NoError(t, err)
+	require.NoError(t, bm.Flush(ctx))
+
+	// Populate the local content cache with a good copy.
+	got, err := bm.GetContent(ctx, cid)
+	require.NoError(t, err)
+	require.Equal(t, payload, got)
+
+	ci, err := bm.ContentInfo(ctx, cid)
+	require.NoError(t, err)
+
+	// Damage the repository copy of the pack blob.
+	pack := data[ci.PackBlobID]
+	require.NotEmpty(t, pack)
+
+	for i := int(ci.PackOffset); i < int(ci.PackOffset+ci.PackedLength) && i < len(pack); i++ {
+		pack[i] ^= 0xff
+	}
+
+	// The cached copy still reads fine, but verification must check the
+	// repository copy and therefore report the damage.
+	_, err = bm.GetContent(ctx, cid)
+	require.NoError(t, err)
+
+	err = bm.VerifyContents(ctx, VerifyOptions{
+		ContentReadPercentage:     100,
+		ContentIterateParallelism: 1,
+	})
+	require.Error(t, err, "verification must not be satisfied by the local cache")
+}
