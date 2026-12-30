@@ -628,21 +628,26 @@ func (bm *WriteManager) Flush(ctx context.Context) error {
 	bm.setFlushingLocked(true)
 	defer bm.setFlushingLocked(false)
 
-	// see if we have any packs that have failed previously
-	// retry writing them now.
-	//
-	// we're making a copy of bm.failedPacks since bm.writePackAndAddToIndex()
-	// will remove from it on success.
-	fp := append([]*pendingPackInfo(nil), bm.failedPacks...)
-	for _, pp := range fp {
-		contentlog.Log1(ctx, bm.log, "retry-write", blobparam.BlobID("packBlobID", pp.packBlobID))
+	// Retry packs that have failed previously, and keep doing so for packs
+	// that fail while we wait for in-progress writes below: a pack that
+	// moves from writingPacks to failedPacks during the wait must not be
+	// left behind while Flush() reports success.
+	for {
+		// we're making a copy of bm.failedPacks since
+		// bm.writePackAndAddToIndexLocked() will remove from it on success.
+		fp := append([]*pendingPackInfo(nil), bm.failedPacks...)
+		for _, pp := range fp {
+			contentlog.Log1(ctx, bm.log, "retry-write", blobparam.BlobID("packBlobID", pp.packBlobID))
 
-		if err := bm.writePackAndAddToIndexLocked(ctx, pp); err != nil {
-			return errors.Wrap(err, "error writing previously failed pack")
+			if err := bm.writePackAndAddToIndexLocked(ctx, pp); err != nil {
+				return errors.Wrap(err, "error writing previously failed pack")
+			}
 		}
-	}
 
-	for len(bm.writingPacks) > 0 {
+		if len(bm.writingPacks) == 0 {
+			break
+		}
+
 		contentlog.Log1(ctx, bm.log, "waiting for in-progress packs to finish", logparam.Int("len", len(bm.writingPacks)))
 
 		// wait packs that are currently writing in other goroutines to finish

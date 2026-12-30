@@ -410,6 +410,71 @@ func (s *contentManagerSuite) TestContentManagerFailedToWritePack(t *testing.T) 
 	faulty.VerifyAllFaultsExercised(t)
 }
 
+// Regression test: a pack that fails while Flush() is waiting for in-progress
+// pack writes must be retried (and its failure reported) by that Flush(),
+// not silently dropped while Flush() returns nil.
+func (s *contentManagerSuite) TestFlushRetriesPackThatFailsWhileWaiting(t *testing.T) {
+	ctx := testlogging.Context(t)
+	data := blobtesting.DataMap{}
+	st := blobtesting.NewMapStorage(data, nil, nil)
+	faulty := blobtesting.NewFaultyStorage(st)
+
+	bm := s.newTestContentManager(t, faulty)
+	defer bm.CloseShared(ctx)
+
+	// Establish the session so the next PutBlob is the pack write below.
+	writeContentAndVerify(ctx, t, bm, seededRandomData(1, 10))
+
+	packWriteErr := errors.New("pack write failed")
+	retryErr := errors.New("pack retry failed")
+
+	putStarted := make(chan struct{})
+	releasePut := make(chan struct{})
+
+	var putStartedOnce sync.Once
+
+	faulty.AddFault(blobtesting.MethodPutBlob).Before(func() {
+		putStartedOnce.Do(func() { close(putStarted) })
+		<-releasePut
+	}).ErrorInstead(packWriteErr)
+	// The retry performed by Flush() fails as well, so Flush() must report it.
+	faulty.AddFault(blobtesting.MethodPutBlob).ErrorInstead(retryErr)
+
+	payload := seededRandomData(2, maxPackSize)
+	writeErr := make(chan error, 1)
+
+	go func() {
+		_, err := bm.WriteContent(ctx, gather.FromSlice(payload), "", NoCompression)
+		writeErr <- err
+	}()
+
+	<-putStarted // pack is now in writingPacks, blocked in PutBlob
+
+	flushErr := make(chan error, 1)
+
+	go func() { flushErr <- bm.Flush(ctx) }()
+
+	// Wait until Flush() is running, then give it a moment to reach its wait
+	// for in-progress packs before letting the pack write fail.
+	require.Eventually(t, func() bool {
+		bm.mu.RLock()
+		defer bm.mu.RUnlock()
+
+		return bm.flushing
+	}, 5*time.Second, time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	close(releasePut)
+
+	require.ErrorIs(t, <-writeErr, packWriteErr)
+	require.ErrorIs(t, <-flushErr, retryErr)
+
+	// A subsequent Flush() retries the failed pack and now succeeds.
+	require.NoError(t, bm.Flush(ctx))
+	verifyContent(ctx, t, bm, hashValue(t, payload), payload)
+
+	faulty.VerifyAllFaultsExercised(t)
+}
+
 func (s *contentManagerSuite) TestIndexCompactionDropsContent(t *testing.T) {
 	if s.mutableParameters.EpochParameters.Enabled {
 		t.Skip("dropping index entries not implemented")
