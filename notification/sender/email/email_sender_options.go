@@ -10,11 +10,12 @@ import (
 
 // Options defines email notification provider options.
 type Options struct {
-	SMTPServer   string `json:"smtpServer"`
-	SMTPPort     int    `json:"smtpPort"`
-	SMTPIdentity string `json:"smtpIdentity"` // usually empty, most servers use username/password
-	SMTPUsername string `json:"smtpUsername"`
-	SMTPPassword string `json:"smtpPassword"`
+	SMTPServer       string `json:"smtpServer"`
+	SMTPPort         int    `json:"smtpPort"`
+	SMTPIdentity     string `json:"smtpIdentity"` // usually empty, most servers use username/password
+	SMTPUsername     string `json:"smtpUsername"`
+	SMTPPassword     string `json:"smtpPassword"`
+	SMTPHeloHostname string `json:"smtpHeloHostname"` // hostname sent in EHLO/HELO; default is OS hostname
 
 	From string `json:"from"`
 	To   string `json:"to"`
@@ -30,6 +31,7 @@ func MergeOptions(ctx context.Context, src Options, dst *Options, isUpdate bool)
 	copyOrMerge(&dst.SMTPIdentity, src.SMTPIdentity, isUpdate)
 	copyOrMerge(&dst.SMTPUsername, src.SMTPUsername, isUpdate)
 	copyOrMerge(&dst.SMTPPassword, src.SMTPPassword, isUpdate)
+	copyOrMerge(&dst.SMTPHeloHostname, src.SMTPHeloHostname, isUpdate)
 	copyOrMerge(&dst.From, src.From, isUpdate)
 	copyOrMerge(&dst.To, src.To, isUpdate)
 	copyOrMerge(&dst.CC, src.CC, isUpdate)

@@ -49,9 +49,9 @@ func (p *emailProvider) Send(_ context.Context, msg *sender.Message) error {
 
 	msgPayload = []byte(strings.Join(headers, "\r\n") + "\r\n\r\n" + msg.Body)
 
-	//nolint:wrapcheck
-	return smtp.SendMail(
+	return sendMail(
 		fmt.Sprintf("%v:%d", p.opt.SMTPServer, p.opt.SMTPPort),
+		p.opt.smtpHeloName(),
 		auth,
 		p.opt.From,
 		strings.Split(p.opt.To, ","),
