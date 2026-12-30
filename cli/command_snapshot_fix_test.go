@@ -382,6 +382,7 @@ func forgetContents(t *testing.T, env *testenv.CLITest, contentIDs ...string) {
 		blobIDs = append(blobIDs, string(after[cid].PackBlobID))
 	}
 
+	env.RunAndExpectSuccess(t, "cache", "sync")
 	env.RunAndExpectSuccess(t, append([]string{"blob", "rm"}, blobIDs...)...)
 }
 

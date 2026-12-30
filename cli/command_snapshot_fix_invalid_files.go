@@ -7,6 +7,7 @@ import (
 
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
+	"github.com/kopia/kopia/repo/content"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/snapshotfs"
 )
@@ -45,6 +46,11 @@ func (c *commandSnapshotFixInvalidFiles) rewriteEntry(ctx context.Context, pathF
 }
 
 func (c *commandSnapshotFixInvalidFiles) run(ctx context.Context, rep repo.RepositoryWriter) error {
+	// Detecting unreadable entries must read the repository copy, not the
+	// local cache, otherwise a cached directory or file looks intact even
+	// when its pack is missing from the repository.
+	ctx = content.WithCacheBypass(ctx)
+
 	c.failedFileCallback = failedEntryCallback(rep, c.invalidFileHandling)
 
 	opts := snapshotfs.VerifierOptions{

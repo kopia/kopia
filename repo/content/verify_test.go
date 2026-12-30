@@ -313,17 +313,19 @@ func TestVerifyContents_BypassesContentCache(t *testing.T) {
 	st := blobtesting.NewMapStorage(data, nil, nil)
 	ctx := testlogging.Context(t)
 
+	mp := format.MutableParameters{
+		Version:         2,
+		EpochParameters: epoch.DefaultParameters(),
+		IndexVersion:    index.Version2,
+		MaxPackSize:     1024 * 1024,
+	}
+
 	fp := mustCreateFormatProvider(t, &format.ContentFormat{
-		Hash:       "HMAC-SHA256-128",
-		Encryption: "AES256-GCM-HMAC-SHA256",
-		HMACSecret: []byte("test-hmac"),
-		MasterKey:  []byte("0123456789abcdef0123456789abcdef"),
-		MutableParameters: format.MutableParameters{
-			Version:         2,
-			EpochParameters: epoch.DefaultParameters(),
-			IndexVersion:    index.Version2,
-			MaxPackSize:     1024 * 1024,
-		},
+		Hash:              "HMAC-SHA256-128",
+		Encryption:        "AES256-GCM-HMAC-SHA256",
+		HMACSecret:        []byte("test-hmac"),
+		MasterKey:         []byte("0123456789abcdef0123456789abcdef"),
+		MutableParameters: mp,
 	})
 
 	bm, err := NewManagerForTesting(ctx, st, fp, &CachingOptions{
@@ -332,6 +334,7 @@ func TestVerifyContents_BypassesContentCache(t *testing.T) {
 		MetadataCacheSizeBytes: 100e6,
 	}, nil)
 	require.NoError(t, err)
+
 	defer bm.CloseShared(ctx) //nolint:errcheck
 
 	payload := bytes.Repeat([]byte("verify-me-"), 1000)
@@ -350,6 +353,7 @@ func TestVerifyContents_BypassesContentCache(t *testing.T) {
 	// Damage the repository copy of the pack blob.
 	pack := data[ci.PackBlobID]
 	require.NotEmpty(t, pack)
+
 	for i := int(ci.PackOffset); i < int(ci.PackOffset+ci.PackedLength) && i < len(pack); i++ {
 		pack[i] ^= 0xff
 	}
