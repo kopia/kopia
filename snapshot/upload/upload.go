@@ -608,8 +608,25 @@ func (u *Uploader) periodicallyCheckpoint(ctx context.Context, cp *checkpointReg
 	}
 }
 
+// PreviousSnapshotPair pairs a previous snapshot manifest in the destination repository
+// with the corresponding snapshot manifest in the source repository from which it was migrated.
+type PreviousSnapshotPair struct {
+	Dest   *snapshot.Manifest
+	Source *snapshot.Manifest
+}
+
+type previousDir struct {
+	dest   fs.Directory
+	source fs.Directory
+}
+
+type previousDirKey struct {
+	destOID   object.ID
+	sourceOID object.ID
+}
+
 // uploadDirWithCheckpointing uploads the specified Directory to the repository.
-func (u *Uploader) uploadDirWithCheckpointing(ctx context.Context, rootDir fs.Directory, policyTree *policy.Tree, previousDirs []fs.Directory, prototypeManifest *snapshot.Manifest) (*snapshot.DirEntry, error) {
+func (u *Uploader) uploadDirWithCheckpointing(ctx context.Context, rootDir fs.Directory, policyTree *policy.Tree, previousDirs []previousDir, prototypeManifest *snapshot.Manifest) (*snapshot.DirEntry, error) {
 	var (
 		dmb snapshotfs.DirManifestBuilder
 		cp  checkpointRegistry
@@ -686,7 +703,7 @@ func (u *Uploader) processChildren(
 	localDirPathOrEmpty, relativePath string,
 	dir fs.Directory,
 	policyTree *policy.Tree,
-	previousDirs []fs.Directory,
+	previousDirs []previousDir,
 ) error {
 	var wg workshare.AsyncGroup[*uploadWorkItem]
 
@@ -741,24 +758,85 @@ func metadataEquals(e1, e2 fs.Entry) bool {
 	return true
 }
 
-func findCachedEntry(ctx context.Context, entryRelativePath string, entry fs.Entry, prevDirs []fs.Directory, pol *policy.Tree) fs.Entry {
+func matchedCachedEntryBySourceOID(entry fs.Entry, srcOID object.ID, srcPrevEnt, destEnt fs.Entry) bool {
+	if srcOID == object.EmptyID {
+		return false
+	}
+
+	srcPrevHOID, ok := srcPrevEnt.(object.HasObjectID)
+	if !ok || srcOID != srcPrevHOID.ObjectID() {
+		return false
+	}
+
+	switch entry.(type) {
+	case fs.File:
+		if _, ok := srcPrevEnt.(fs.File); !ok {
+			return false
+		}
+
+		if _, ok := destEnt.(fs.File); !ok {
+			return false
+		}
+
+	case fs.Symlink:
+		if _, ok := srcPrevEnt.(fs.Symlink); !ok {
+			return false
+		}
+
+		if _, ok := destEnt.(fs.Symlink); !ok {
+			return false
+		}
+
+	default:
+		return false
+	}
+
+	if entry.Size() != srcPrevEnt.Size() {
+		return false
+	}
+
+	return metadataEquals(srcPrevEnt, destEnt)
+}
+
+func matchCachedEntry(ctx context.Context, entry, destEnt fs.Entry, pd previousDir) bool {
+	if srcHOID, ok := entry.(object.HasObjectID); ok {
+		// Repository-backed entries carry a cryptographic content ObjectID.
+		// Never reuse a cached destination entry based on metadata alone: require
+		// a paired source previous directory and matching source ObjectID.
+		if pd.source == nil {
+			return false
+		}
+
+		srcPrevEnt, err := pd.source.Child(ctx, entry.Name())
+		if err != nil {
+			return false
+		}
+
+		return matchedCachedEntryBySourceOID(entry, srcHOID.ObjectID(), srcPrevEnt, destEnt)
+	}
+
+	switch entry.(type) {
+	case fs.StreamingFile:
+		return commonMetadataEquals(entry, destEnt)
+	default:
+		return metadataEquals(entry, destEnt)
+	}
+}
+
+func findCachedEntry(ctx context.Context, entryRelativePath string, entry fs.Entry, prevDirs []previousDir, pol *policy.Tree) fs.Entry {
 	var missedEntry fs.Entry
 
-	for _, e := range prevDirs {
-		if ent, err := e.Child(ctx, entry.Name()); err == nil {
-			switch entry.(type) {
-			case fs.StreamingFile:
-				if commonMetadataEquals(entry, ent) {
-					return ent
-				}
-			default:
-				if metadataEquals(entry, ent) {
-					return ent
-				}
-			}
-
-			missedEntry = ent
+	for _, pd := range prevDirs {
+		destEnt, err := pd.dest.Child(ctx, entry.Name())
+		if err != nil {
+			continue
 		}
+
+		if matchCachedEntry(ctx, entry, destEnt, pd) {
+			return destEnt
+		}
+
+		missedEntry = destEnt
 	}
 
 	if missedEntry != nil {
@@ -812,7 +890,7 @@ func (u *Uploader) processDirectoryEntries(
 	dirRelativePath string,
 	dir fs.Directory,
 	policyTree *policy.Tree,
-	prevDirs []fs.Directory,
+	prevDirs []previousDir,
 	wg *workshare.AsyncGroup[*uploadWorkItem],
 ) error {
 	iter, err := dir.Iterate(ctx)
@@ -860,7 +938,7 @@ func (u *Uploader) processSingle(
 	entryRelativePath string,
 	parentDirBuilder *snapshotfs.DirManifestBuilder,
 	policyTree *policy.Tree,
-	prevDirs []fs.Directory,
+	prevDirs []previousDir,
 	localDirPathOrEmpty string,
 	parentCheckpointRegistry *checkpointRegistry,
 ) error {
@@ -901,7 +979,7 @@ func (u *Uploader) processSingle(
 		}
 
 		childTree := policyTree.Child(entry.Name())
-		childPrevDirs := uniqueChildDirectories(ctx, prevDirs, entry.Name())
+		childPrevDirs := uniqueChildPreviousDirs(ctx, prevDirs, entry.Name())
 
 		de, err := uploadDirInternal(ctx, u, entry, childTree, childPrevDirs, childLocalDirPathOrEmpty, entryRelativePath, childDirBuilder, parentCheckpointRegistry)
 		if errors.Is(err, errCanceled) {
@@ -1020,18 +1098,41 @@ func (u *Uploader) processEntryUploadResult(
 	return nil
 }
 
-func uniqueChildDirectories(ctx context.Context, dirs []fs.Directory, childName string) []fs.Directory {
-	var result []fs.Directory
+func uniqueChildPreviousDirs(ctx context.Context, dirs []previousDir, childName string) []previousDir {
+	var result []previousDir
 
 	for _, d := range dirs {
-		if child, err := d.Child(ctx, childName); err == nil {
-			if sd, ok := child.(fs.Directory); ok {
-				result = append(result, sd)
+		destChild, err := d.dest.Child(ctx, childName)
+		if err != nil {
+			continue
+		}
+
+		destSubDir, ok := destChild.(fs.Directory)
+		if !ok {
+			continue
+		}
+
+		var srcSubDir fs.Directory
+
+		if d.source != nil {
+			srcChild, err := d.source.Child(ctx, childName)
+			if err != nil {
+				continue
+			}
+
+			srcSubDir, ok = srcChild.(fs.Directory)
+			if !ok {
+				continue
 			}
 		}
+
+		result = append(result, previousDir{
+			dest:   destSubDir,
+			source: srcSubDir,
+		})
 	}
 
-	return uniqueDirectories(result)
+	return uniquePreviousDirs(result)
 }
 
 func maybeLogEntryProcessed(logger logging.Logger, level policy.LogDetail, msg, relativePath string, de *snapshot.DirEntry, err error, timer timetrack.Timer) {
@@ -1092,26 +1193,41 @@ func maybeLogEntryProcessed(logger logging.Logger, level policy.LogDetail, msg, 
 	logger.Debugw(msg, keyValuePairs...)
 }
 
-func uniqueDirectories(dirs []fs.Directory) []fs.Directory {
+func uniquePreviousDirs(dirs []previousDir) []previousDir {
 	if len(dirs) <= 1 {
 		return dirs
 	}
 
-	unique := map[object.ID]fs.Directory{}
+	seen := make(map[previousDirKey]bool, len(dirs))
+	result := make([]previousDir, 0, len(dirs))
 
 	for _, dir := range dirs {
-		if hoid, ok := dir.(object.HasObjectID); ok {
-			unique[hoid.ObjectID()] = dir
+		destHOID, ok := dir.dest.(object.HasObjectID)
+		if !ok {
+			continue
 		}
-	}
 
-	if len(unique) == len(dirs) {
-		return dirs
-	}
+		var srcOID object.ID
 
-	var result []fs.Directory
-	for _, d := range unique {
-		result = append(result, d)
+		if dir.source != nil {
+			srcHOID, ok := dir.source.(object.HasObjectID)
+			if !ok {
+				continue
+			}
+
+			srcOID = srcHOID.ObjectID()
+		}
+
+		key := previousDirKey{
+			destOID:   destHOID.ObjectID(),
+			sourceOID: srcOID,
+		}
+		if seen[key] {
+			continue
+		}
+
+		seen[key] = true
+		result = append(result, dir)
 	}
 
 	return result
@@ -1143,7 +1259,7 @@ func uploadDirInternal(
 	u *Uploader,
 	directory fs.Directory,
 	policyTree *policy.Tree,
-	previousDirs []fs.Directory,
+	previousDirs []previousDir,
 	localDirPathOrEmpty, dirRelativePath string,
 	thisDirBuilder *snapshotfs.DirManifestBuilder,
 	thisCheckpointRegistry *checkpointRegistry,
@@ -1219,7 +1335,7 @@ func uploadDirInternal(
 	})
 	defer thisCheckpointRegistry.removeCheckpointCallback(directory.Name())
 
-	if err := u.processChildren(ctx, childCheckpointRegistry, thisDirBuilder, localDirPathOrEmpty, dirRelativePath, directory, policyTree, uniqueDirectories(previousDirs)); err != nil && !errors.Is(err, errCanceled) {
+	if err := u.processChildren(ctx, childCheckpointRegistry, thisDirBuilder, localDirPathOrEmpty, dirRelativePath, directory, policyTree, uniquePreviousDirs(previousDirs)); err != nil && !errors.Is(err, errCanceled) {
 		return nil, err
 	}
 
@@ -1269,12 +1385,12 @@ func (u *Uploader) Cancel() {
 	u.isCanceled.Store(true)
 }
 
-func (u *Uploader) maybeOpenDirectoryFromManifest(ctx context.Context, man *snapshot.Manifest) fs.Directory {
-	if man == nil {
+func maybeOpenDirectoryFromManifest(ctx context.Context, rep repo.Repository, man *snapshot.Manifest) fs.Directory {
+	if rep == nil || man == nil || man.RootEntry == nil {
 		return nil
 	}
 
-	ent := snapshotfs.EntryFromDirEntry(u.repo, man.RootEntry)
+	ent := snapshotfs.EntryFromDirEntry(rep, man.RootEntry)
 
 	dir, ok := ent.(fs.Directory)
 	if !ok {
@@ -1293,6 +1409,55 @@ func (u *Uploader) Upload(
 	policyTree *policy.Tree,
 	sourceInfo snapshot.SourceInfo,
 	previousManifests ...*snapshot.Manifest,
+) (*snapshot.Manifest, error) {
+	var previousDirs []previousDir
+
+	for _, m := range previousManifests {
+		if d := maybeOpenDirectoryFromManifest(ctx, u.repo, m); d != nil {
+			previousDirs = append(previousDirs, previousDir{dest: d})
+		}
+	}
+
+	return u.upload(ctx, source, policyTree, sourceInfo, previousDirs)
+}
+
+// UploadFromRepository uploads contents of source (originating from sourceRepo, such as during
+// snapshot migration) to u.repo and returns snapshot.Manifest with statistics.
+// Cached entries from previousPairs are only reused when the source entry's ObjectID matches
+// the corresponding entry in the paired previous source snapshot.
+func (u *Uploader) UploadFromRepository(
+	ctx context.Context,
+	sourceRepo repo.Repository,
+	source fs.Entry,
+	policyTree *policy.Tree,
+	sourceInfo snapshot.SourceInfo,
+	previousPairs ...PreviousSnapshotPair,
+) (*snapshot.Manifest, error) {
+	var previousDirs []previousDir
+
+	if sourceRepo != nil {
+		for _, p := range previousPairs {
+			destDir := maybeOpenDirectoryFromManifest(ctx, u.repo, p.Dest)
+			srcDir := maybeOpenDirectoryFromManifest(ctx, sourceRepo, p.Source)
+
+			if destDir != nil && srcDir != nil {
+				previousDirs = append(previousDirs, previousDir{
+					dest:   destDir,
+					source: srcDir,
+				})
+			}
+		}
+	}
+
+	return u.upload(ctx, source, policyTree, sourceInfo, previousDirs)
+}
+
+func (u *Uploader) upload(
+	ctx context.Context,
+	source fs.Entry,
+	policyTree *policy.Tree,
+	sourceInfo snapshot.SourceInfo,
+	previousDirs []previousDir,
 ) (*snapshot.Manifest, error) {
 	ctx, span := uploadTracer.Start(ctx, "Upload")
 	defer span.End()
@@ -1317,7 +1482,7 @@ func (u *Uploader) Upload(
 
 	parallel := u.effectiveParallelFileReads(policyTree.EffectivePolicy())
 
-	uploadLog(ctx).Debugw("uploading", "source", sourceInfo, "previousManifests", len(previousManifests), "parallel", parallel)
+	uploadLog(ctx).Debugw("uploading", "source", sourceInfo, "previousManifests", len(previousDirs), "parallel", parallel)
 
 	u.workerPool = workshare.NewPool[*uploadWorkItem](parallel - 1)
 	defer u.workerPool.Close()
@@ -1339,7 +1504,7 @@ func (u *Uploader) Upload(
 
 	switch entry := source.(type) {
 	case fs.Directory:
-		s.RootEntry, err = u.uploadDir(ctx, previousManifests, entry, policyTree, &prototypeMan)
+		s.RootEntry, err = u.uploadDir(ctx, previousDirs, entry, policyTree, &prototypeMan)
 
 	case fs.File:
 		u.Progress.EstimatedDataSize(1, entry.Size())
@@ -1362,19 +1527,11 @@ func (u *Uploader) Upload(
 
 func (u *Uploader) uploadDir(
 	ctx context.Context,
-	previousManifests []*snapshot.Manifest,
+	previousDirs []previousDir,
 	entry fs.Directory,
 	policyTree *policy.Tree,
 	prototypeManifest *snapshot.Manifest,
 ) (*snapshot.DirEntry, error) {
-	var previousDirs []fs.Directory
-
-	for _, m := range previousManifests {
-		if d := u.maybeOpenDirectoryFromManifest(ctx, m); d != nil {
-			previousDirs = append(previousDirs, d)
-		}
-	}
-
 	estimationCtl := u.startDataSizeEstimation(ctx, entry, policyTree)
 	defer func() {
 		estimationCtl.Cancel()
