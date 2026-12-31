@@ -209,18 +209,24 @@ func (c *copier) copyEntry(ctx context.Context, e fs.Entry, targetPath string, c
 	}
 
 	err := c.copyEntryInternal(ctx, e, targetPath, currentdepth, maxdepth, onCompletion)
-	if err == nil {
-		return nil
-	}
-
-	if c.ignoreErrors {
-		c.stats.IgnoredErrorCount.Add(1)
-		log(ctx).Errorf("ignored error %v on %v", err, targetPath)
-
-		return nil
+	if err != nil && c.shouldIgnoreError(ctx, err, targetPath) {
+		// the entry failed before its completion was reported, report it now,
+		// otherwise the parent directories never get their attributes.
+		return onCompletion()
 	}
 
 	return err
+}
+
+func (c *copier) shouldIgnoreError(ctx context.Context, err error, targetPath string) bool {
+	if !c.ignoreErrors {
+		return false
+	}
+
+	c.stats.IgnoredErrorCount.Add(1)
+	log(ctx).Errorf("ignored error %v on %v", err, targetPath)
+
+	return true
 }
 
 func (c *copier) copyEntryInternal(ctx context.Context, e fs.Entry, targetPath string, currentdepth, maxdepth int32, onCompletion func() error) error {
@@ -299,7 +305,7 @@ func (c *copier) copyDirectory(ctx context.Context, d fs.Directory, targetPath s
 	}
 
 	return errors.Wrap(c.copyDirectoryContent(ctx, d, targetPath, currentdepth+1, maxdepth, func() error {
-		if err := c.output.FinishDirectory(ctx, targetPath, d); err != nil {
+		if err := c.output.FinishDirectory(ctx, targetPath, d); err != nil && !c.shouldIgnoreError(ctx, err, targetPath) {
 			return errors.Wrap(err, "finish directory")
 		}
 
