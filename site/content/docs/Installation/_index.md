@@ -23,7 +23,7 @@ Kopia CLI is recommended only if you are comfortable with command-line interface
 The following installation options are available for the latest stable version of Kopia:
 
 * [Official Releases](https://github.com/kopia/kopia/releases/latest)
-* [Windows CLI (Scoop)](#windows-cli-installation-using-scoop)
+* [Windows CLI (Scoop)](#windows-cli-installation)
 * [Windows GUI (`KopiaUI`)](#windows-gui-installation)
 * [macOS CLI Homebrew](#macos-cli-using-homebrew)
 * [macOS GUI Homebrew](#macos-gui-using-homebrew)
@@ -38,7 +38,7 @@ The following installation options are available for the latest stable version o
 The following options are available if you like to test the beta and unreleased versions of Kopia:
 
 * [Test Builds](https://github.com/kopia/kopia-test-builds/releases/latest) on GitHub
-* [Windows CLI (Scoop)](#windows-cli-installation-using-scoop) offers `test-builds` bucket
+* [Windows CLI (Scoop)](#windows-cli-installation) offers `test-builds` bucket
 * [macOS CLI Homebrew](#macos-cli-using-homebrew) offers `test-builds` TAP
 * [Debian/Ubuntu Linux (APT Repository)](#linux-installation-using-apt-debian-ubuntu) offers `unstable` channel
 * [RedHat/CentOS/Fedora Linux (Linux YUM Repository)](#linux-installation-using-rpm-redhat-centos-fedora) offers `unstable` channel
