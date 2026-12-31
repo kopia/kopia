@@ -105,6 +105,10 @@ type FilesystemOutput struct {
 	// SkipTimes when set to true causes restore to skip restoring modification times.
 	SkipTimes bool `json:"skipTimes"`
 
+	// SkipBirthTime when set to true causes restore to skip restoring birth time (creation time).
+	// Birth time restore is only supported on Windows and macOS; this option has no effect on other platforms.
+	SkipBirthTime bool `json:"skipBirthTime"`
+
 	// WriteSparseFiles when set to true, write contents as sparse files, minimizing allocated disk space.
 	WriteSparseFiles bool `json:"writeSparseFiles"`
 
@@ -279,7 +283,7 @@ func (o *FilesystemOutput) setAttributes(targetPath string, e fs.Entry, modclear
 	var (
 		osChmod   = os.Chmod
 		osChown   = os.Chown
-		osChtimes = os.Chtimes
+		osChtimes = chtimes
 	)
 
 	// symbolic links require special handling that is OS-specific and sometimes unsupported
@@ -306,8 +310,13 @@ func (o *FilesystemOutput) setAttributes(targetPath string, e fs.Entry, modclear
 	}
 
 	if o.shouldUpdateTimes(le, e) {
-		if err = o.maybeIgnorePermissionError(osChtimes(targetPath, e.ModTime(), e.ModTime())); err != nil {
-			return errors.Wrap(err, "could not change mod time on "+targetPath)
+		btime := fs.GetBirthTime(e)
+		if o.SkipBirthTime {
+			btime = time.Time{} // zero = preserve existing birth time
+		}
+
+		if err = o.maybeIgnorePermissionError(osChtimes(targetPath, btime, e.ModTime(), e.ModTime())); err != nil {
+			return errors.Wrap(err, "could not change times on "+targetPath)
 		}
 	}
 
@@ -352,7 +361,17 @@ func (o *FilesystemOutput) shouldUpdateTimes(local, remote fs.Entry) bool {
 		return false
 	}
 
-	return !local.ModTime().Equal(remote.ModTime())
+	if !local.ModTime().Equal(remote.ModTime()) {
+		return true
+	}
+
+	if o.SkipBirthTime || !SupportsBirthTimeRestore() {
+		return false
+	}
+
+	btime := fs.GetBirthTime(remote)
+
+	return !btime.IsZero() && !fs.GetBirthTime(local).Equal(btime)
 }
 
 func isWindows() bool {

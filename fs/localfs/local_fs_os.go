@@ -195,14 +195,22 @@ func entryFromDirEntry(basename string, fi os.FileInfo, prefix string, opts Opti
 var _ os.FileInfo = (*filesystemEntry)(nil)
 
 func newEntry(basename string, fi os.FileInfo, prefix string, opts Options) filesystemEntry {
-	return filesystemEntry{
+	e := filesystemEntry{
 		name:       TrimShallowSuffix(basename),
 		size:       fi.Size(),
 		mtimeNanos: fi.ModTime().UnixNano(),
+		btimeNanos: platformSpecificBirthTime(fi, prefix+basename),
 		mode:       fi.Mode(),
 		owner:      platformSpecificOwnerInfo(fi),
 		device:     platformSpecificDeviceInfo(fi),
 		prefix:     prefix,
 		opts:       opts,
 	}
+
+	// a shallow placeholder is not found later at fullPath(), which lacks its suffix
+	if e.btimeNanos == 0 && e.name != basename {
+		e.btimeNanos = lazyBirthTime(prefix + basename)
+	}
+
+	return e
 }
