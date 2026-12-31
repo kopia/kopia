@@ -98,6 +98,12 @@ type Uploader struct {
 	// Labels to apply to every checkpoint made for this snapshot.
 	CheckpointLabels map[string]string
 
+	// When set to true, do not apply the retention policy after saving a
+	// checkpoint. Snapshot migration sets this so that a long-running
+	// migration does not delete already-migrated snapshots from the
+	// destination repository partway through.
+	DisableCheckpointRetention bool
+
 	repo repo.RepositoryWriter
 
 	// stats must be allocated on heap to enforce 64-bit alignment due to atomic access on ARM.
@@ -542,8 +548,10 @@ func (u *Uploader) checkpointRoot(ctx context.Context, cp *checkpointRegistry, p
 		return errors.Wrap(err, "error saving checkpoint snapshot")
 	}
 
-	if _, err := policy.ApplyRetentionPolicy(ctx, u.repo, man.Source, true); err != nil {
-		return errors.Wrap(err, "unable to apply retention policy")
+	if !u.DisableCheckpointRetention {
+		if _, err := policy.ApplyRetentionPolicy(ctx, u.repo, man.Source, true); err != nil {
+			return errors.Wrap(err, "unable to apply retention policy")
+		}
 	}
 
 	if err := u.repo.Flush(ctx); err != nil {

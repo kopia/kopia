@@ -107,6 +107,9 @@ func (c *commandSnapshotMigrate) run(ctx context.Context, destRepo repo.Reposito
 		}
 
 		uploader := upload.NewUploader(destRepo)
+		// Migration must only add snapshots to the destination; a checkpoint
+		// during a long migration must not expire already-migrated ones.
+		uploader.DisableCheckpointRetention = true
 		uploader.Progress = c.svc.getProgress()
 		activeUploaders[s] = uploader
 
