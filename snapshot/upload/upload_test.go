@@ -910,6 +910,69 @@ func TestUploadWithCheckpointing(t *testing.T) {
 	}
 }
 
+// Regression test for https://github.com/kopia/kopia/issues/6023: when checkpoint
+// retention is disabled (snapshot migrate), a mid-upload checkpoint must not apply
+// the destination retention policy and delete already-migrated complete snapshots.
+func TestUploadCheckpointDoesNotApplyRetentionWhenDisabled(t *testing.T) {
+	t.Parallel()
+
+	ctx := testlogging.Context(t)
+	th := newUploadTestHarness(ctx, t)
+
+	t.Cleanup(th.cleanup)
+
+	si := snapshot.SourceInfo{UserName: "user", Host: "host", Path: "path"}
+
+	// Destination retention keeps only the latest snapshot, so applying it during
+	// a checkpoint would delete the older complete snapshots below.
+	keepLatest := policy.OptionalInt(1)
+	keepNone := policy.OptionalInt(0)
+	pol := &policy.Policy{RetentionPolicy: policy.RetentionPolicy{
+		KeepLatest: &keepLatest, KeepHourly: &keepNone, KeepDaily: &keepNone,
+		KeepWeekly: &keepNone, KeepMonthly: &keepNone, KeepAnnual: &keepNone,
+	}}
+	require.NoError(t, policy.SetPolicy(ctx, th.repo, policy.GlobalPolicySourceInfo, pol))
+
+	base := th.repo.Time()
+	for i := range 3 {
+		man := &snapshot.Manifest{
+			Source:    si,
+			StartTime: fs.UTCTimestampFromTime(base.Add(time.Duration(i-3) * time.Hour)),
+			EndTime:   fs.UTCTimestampFromTime(base.Add(time.Duration(i-3) * time.Hour)),
+		}
+		_, err := snapshot.SaveSnapshot(ctx, th.repo, man)
+		require.NoError(t, err)
+	}
+
+	u := NewUploader(th.repo)
+	u.DisableCheckpointRetention = true
+	fakeTicker := make(chan time.Time)
+	u.getTicker = func(time.Duration) <-chan time.Time { return fakeTicker }
+	u.checkpointFinished = make(chan struct{})
+	u.disableEstimation = true
+
+	th.sourceDir.Subdir("d1").OnReaddir(func() {
+		fakeTicker <- clock.Now()
+		<-u.checkpointFinished
+	})
+
+	policyTree := policy.BuildTree(nil, policy.DefaultPolicy)
+	_, err := u.Upload(ctx, th.sourceDir, policyTree, si)
+	require.NoError(t, err)
+
+	snaps, err := snapshot.ListSnapshots(ctx, th.repo, si)
+	require.NoError(t, err)
+
+	complete := 0
+	for _, s := range snaps {
+		if s.IncompleteReason == "" {
+			complete++
+		}
+	}
+
+	require.Equal(t, 3, complete, "checkpoint retention deleted complete snapshots: %v", snaps)
+}
+
 // newCheckpointTestUploader returns an uploader whose checkpoint ticker is controlled by the test.
 func newCheckpointTestUploader(t *testing.T) (*Uploader, chan time.Time, context.Context) {
 	t.Helper()
