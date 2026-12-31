@@ -1,0 +1,15 @@
+Subject: Kopia has encountered an error during {{ .EventArgs.Operation }} on {{.Hostname}}
+
+{
+  "type": "error",
+  "eventTime": "{{ .EventTime | formatTimeISO }}",
+  "hostname": {{ .Hostname | toJSON }},
+  "kopiaVersion": {{ .KopiaBuildVersion | toJSON }},
+  "operation": {{ .EventArgs.Operation | toJSON }},
+  "operationDetails": {{ .EventArgs.OperationDetails | toJSON }},
+  "startTime": "{{ .EventArgs.StartTimestamp | formatTimeISO }}",
+  "endTime": "{{ .EventArgs.EndTimestamp | formatTimeISO }}",
+  "durationSeconds": {{ .EventArgs.Duration.Seconds }},
+  "error": {{ .EventArgs.ErrorMessage | toJSON }},
+  "errorDetails": {{ .EventArgs.ErrorDetails | toJSON }}
+}

@@ -23,7 +23,8 @@ func (o *Options) ApplyDefaultsAndValidate(_ context.Context) error {
 		o.Method = "POST"
 	}
 
-	if err := sender.ValidateMessageFormatAndSetDefault(&o.Format, sender.FormatPlainText); err != nil {
+	if err := sender.ValidateMessageFormatAndSetDefault(&o.Format, sender.FormatPlainText,
+		sender.FormatPlainText, sender.FormatHTML, sender.FormatJSON); err != nil {
 		return errors.Wrap(err, "invalid format")
 	}
 

@@ -33,6 +33,11 @@ func (p *webhookProvider) Send(ctx context.Context, msg *sender.Message) error {
 
 	req.Header.Set("Subject", msg.Subject)
 
+	// apply default content type when sending a JSON-formatted message.
+	if p.opt.Format == sender.FormatJSON {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
 	// add extra headers from options
 	for l := range strings.SplitSeq(p.opt.Headers, "\n") {
 		const numParts = 2

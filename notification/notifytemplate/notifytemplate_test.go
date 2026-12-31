@@ -2,8 +2,11 @@ package notifytemplate_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/kopia/kopia/notification"
 	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/notification/notifytemplate"
+	"github.com/kopia/kopia/notification/sender"
 	"github.com/kopia/kopia/snapshot"
 )
 
@@ -43,6 +47,8 @@ func TestNotifyTemplate_generic_error(t *testing.T) {
 	verifyTemplate(t, "generic-error.html", ".default", args, defaultTestOptions)
 	verifyTemplate(t, "generic-error.txt", ".alt", args, altTestOptions)
 	verifyTemplate(t, "generic-error.html", ".alt", args, altTestOptions)
+	verifyTemplate(t, "generic-error.json", ".default", args, defaultTestOptions)
+	verifyTemplate(t, "generic-error.json", ".alt", args, altTestOptions)
 }
 
 func TestNotifyTemplate_snapshot_report(t *testing.T) {
@@ -163,6 +169,8 @@ func TestNotifyTemplate_snapshot_report(t *testing.T) {
 	verifyTemplate(t, "snapshot-report.html", ".default", args, defaultTestOptions)
 	verifyTemplate(t, "snapshot-report.txt", ".alt", args, altTestOptions)
 	verifyTemplate(t, "snapshot-report.html", ".alt", args, altTestOptions)
+	verifyTemplate(t, "snapshot-report.json", ".default", args, defaultTestOptions)
+	verifyTemplate(t, "snapshot-report.json", ".alt", args, altTestOptions)
 }
 
 func TestNotifyTemplate_snapshot_report_single_success(t *testing.T) {
@@ -213,6 +221,15 @@ func TestNotifyTemplate_snapshot_report_single_success(t *testing.T) {
 
 	verifyTemplate(t, "snapshot-report.txt", ".success", args, defaultTestOptions)
 	verifyTemplate(t, "snapshot-report.html", ".success", args, defaultTestOptions)
+	verifyTemplate(t, "snapshot-report.json", ".success", args, defaultTestOptions)
+}
+
+func TestNotifyTemplate_test_notification(t *testing.T) {
+	args := notification.MakeTemplateArgs(&notifydata.EmptyEventData{})
+	args.EventTime = time.Date(2020, 1, 2, 3, 4, 5, 6, time.UTC)
+	args.Hostname = "some-host"
+
+	verifyTemplate(t, "test-notification.json", ".default", args, defaultTestOptions)
 }
 
 func verifyTemplate(t *testing.T, embeddedTemplateName, expectedSuffix string, args any, opt notifytemplate.Options) {
@@ -227,6 +244,18 @@ func verifyTemplate(t *testing.T, embeddedTemplateName, expectedSuffix string, a
 	var buf bytes.Buffer
 
 	require.NoError(t, tt.Execute(&buf, args))
+
+	if strings.HasSuffix(embeddedTemplateName, ".json") {
+		msg, err := sender.ParseMessage(context.Background(), bytes.NewReader(buf.Bytes()))
+		require.NoError(t, err)
+		require.True(t, json.Valid([]byte(msg.Body)), "rendered JSON template body is not valid JSON: %v", msg.Body)
+	}
+
+	if _, writeGolden := os.LookupEnv("KOPIA_UPDATE_GOLDEN_TEMPLATES"); writeGolden {
+		require.NoError(t, os.WriteFile(filepath.Join("testdata", embeddedTemplateName+expectedSuffix+".expected"), buf.Bytes(), 0o644))
+
+		return
+	}
 
 	actualFileName := filepath.Join("testdata", embeddedTemplateName+expectedSuffix+".actual")
 	require.NoError(t, os.WriteFile(actualFileName, buf.Bytes(), 0o644))
