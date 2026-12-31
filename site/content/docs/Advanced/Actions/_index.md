@@ -249,6 +249,40 @@ kopia policy set <target_dir> --before-folder-action "powershell -WindowStyle Hi
 kopia policy set <target_dir> --after-folder-action  "powershell -WindowStyle Hidden -File <path_to_script>\after.ps1"
 ```
 
+### Heartbeat monitoring
+
+Snapshots usually run unattended (from `kopia server` or a scheduler), so a backup that silently stops running can go unnoticed for weeks. A heartbeat monitor (dead man's switch) alerts you when an expected ping does not arrive. This works with any [Healthchecks.io](https://healthchecks.io)-compatible ping URL, for example from Healthchecks.io or [Heartbell](https://heartbell.dev/?ref=kopia-docs).
+
+`before.sh` signals the start, so the monitor can also alert on a snapshot that hangs:
+
+```shell
+#!/bin/sh
+# Never fail the snapshot because the monitor is unreachable.
+# Output goes to /dev/null because Kopia reads stdout of before actions.
+PING_URL="https://hc-ping.com/<uuid>"
+curl -fsS -m 10 --retry 3 "$PING_URL/start" > /dev/null || true
+```
+
+`after.sh` signals that the snapshot finished:
+
+```shell
+#!/bin/sh
+PING_URL="https://hc-ping.com/<uuid>"
+curl -fsS -m 10 --retry 3 "$PING_URL" > /dev/null || true
+```
+
+To install the actions for all sources:
+
+```shell
+kopia policy set --global \
+  --before-snapshot-root-action /path/to/before.sh \
+  --after-snapshot-root-action /path/to/after.sh
+```
+
+Remember to enable actions first (see [Enabling Actions](#enabling-actions)).
+
+>NOTE: The `after-snapshot-root` action runs whether or not the snapshot succeeded and receives no status, so this setup detects snapshots that stop running or never finish, not snapshots that finish with errors.
+
 ### Contributions Welcome
 
 Those are just some initial ideas, we're certain more interesting types of actions will be developed using this mechanism, including LVM snapshots, BTRFS Snapshots, notifications and more.
