@@ -587,6 +587,99 @@ func TestRestoreSnapshotOfSingleFile(t *testing.T) {
 	e.RunAndExpectSuccess(t, "snapshot", "restore", rootID, "--skip-permissions", filepath.Join(restoreDir, "restored-5"))
 
 	verifyFileMode(t, filepath.Join(restoreDir, "restored-5"), defaultRestoredFilePermission)
+
+	// a file is restored as-is even when the target name looks like an archive
+	e.RunAndExpectSuccess(t, "snapshot", "restore", rootID, filepath.Join(restoreDir, "restored-6.zip"))
+
+	data, err := os.ReadFile(filepath.Join(restoreDir, "restored-6.zip"))
+	require.NoError(t, err)
+	require.Equal(t, "some-data", string(data))
+}
+
+// TestRestoreSingleFileWithArchiveExtension verifies that a file is restored as-is
+// even when its name looks like one of the archives a directory can be restored to.
+func TestRestoreSingleFileWithArchiveExtension(t *testing.T) {
+	t.Parallel()
+
+	runner := testenv.NewInProcRunner(t)
+	e := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, runner)
+
+	defer e.RunAndExpectSuccess(t, "repo", "disconnect")
+
+	e.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", e.RepoDir)
+
+	source := testutil.TempDirectory(t)
+	fnames := []string{"single-file.zip", "single-file.tar", "single-file.tar.gz", "single-file.tgz"}
+
+	for _, fname := range fnames {
+		require.NoError(t, os.WriteFile(filepath.Join(source, fname), []byte("contents of "+fname), 0o600))
+	}
+
+	require.NoError(t, os.Mkdir(filepath.Join(source, "dir.zip"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(source, "dir.zip", "file"), []byte("in a directory"), 0o600))
+
+	e.RunAndExpectSuccess(t, "snapshot", "create", source)
+
+	si := clitestutil.ListSnapshotsAndExpectSuccess(t, e, source)
+	require.Len(t, si, 1)
+	require.Len(t, si[0].Snapshots, 1)
+
+	snapID := si[0].Snapshots[0].SnapshotID
+
+	shallowDir := testutil.TempDirectory(t)
+	e.RunAndExpectSuccess(t, "restore", "--shallow=0", snapID, shallowDir)
+
+	for _, fname := range fnames {
+		t.Run(fname, func(t *testing.T) {
+			sourceFile := filepath.Join(source, fname)
+			restoreDir := testutil.TempDirectory(t)
+
+			verifyContents := func(path string) {
+				t.Helper()
+
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Equal(t, "contents of "+fname, string(data))
+			}
+
+			// by source path
+			e.RunAndExpectSuccess(t, "restore", sourceFile, filepath.Join(restoreDir, "by-path-"+fname))
+			verifyContents(filepath.Join(restoreDir, "by-path-"+fname))
+
+			// by snapshot ID and relative path
+			e.RunAndExpectSuccess(t, "restore", snapID+"/"+fname, filepath.Join(restoreDir, "by-id-"+fname))
+			verifyContents(filepath.Join(restoreDir, "by-id-"+fname))
+
+			// from a placeholder
+			e.RunAndExpectSuccess(t, "restore", filepath.Join(shallowDir, fname+localfs.ShallowEntrySuffix))
+			verifyContents(filepath.Join(shallowDir, fname))
+
+			// a source that can't be found must not damage the existing target
+			e.RunAndExpectFailure(t, "restore", snapID+"/no-such-file", sourceFile)
+			verifyContents(sourceFile)
+
+			// in place
+			require.NoError(t, os.WriteFile(sourceFile, []byte("changed"), 0o600))
+			e.RunAndExpectSuccess(t, "restore", sourceFile)
+			verifyContents(sourceFile)
+		})
+	}
+
+	// a placeholder is always expanded in place, never into an archive.
+	dirPlaceholder := filepath.Join(shallowDir, "dir.zip"+localfs.ShallowEntrySuffix)
+	e.RunAndExpectFailure(t, "restore", "--mode=zip", dirPlaceholder)
+	require.NoFileExists(t, filepath.Join(shallowDir, "dir.zip"))
+	e.RunAndExpectSuccess(t, "restore", dirPlaceholder)
+	require.DirExists(t, filepath.Join(shallowDir, "dir.zip"))
+
+	// a directory restored in place stays a directory.
+	require.NoError(t, os.RemoveAll(filepath.Join(source, "dir.zip")))
+
+	// the directory is restored read-only, make sure it can be cleaned up.
+	t.Cleanup(func() { os.Chmod(filepath.Join(source, "dir.zip"), 0o700) })
+
+	e.RunAndExpectSuccess(t, "restore", filepath.Join(source, "dir.zip"))
+	require.FileExists(t, filepath.Join(source, "dir.zip", "file"))
 }
 
 func TestSnapshotSparseRestore(t *testing.T) {

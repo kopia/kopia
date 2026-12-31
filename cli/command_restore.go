@@ -106,6 +106,7 @@ type restoreSourceTarget struct {
 	source        string
 	target        string
 	isplaceholder bool
+	canArchive    bool // directory contents can be written to an archive instead
 }
 
 type commandRestore struct {
@@ -235,6 +236,7 @@ func (c *commandRestore) constructTargetPairs(rep repo.Repository) error {
 				source:        c.restoreTargetPaths[0],
 				target:        absp,
 				isplaceholder: false,
+				canArchive:    true,
 			},
 		}
 
@@ -249,15 +251,15 @@ func (c *commandRestore) constructTargetPairs(rep repo.Repository) error {
 	return errors.New("restore requires a source and targetpath or placeholders")
 }
 
-func (c *commandRestore) restoreOutput(ctx context.Context, rep repo.Repository) (restore.Output, error) {
-	err := c.constructTargetPairs(rep)
-	if err != nil {
-		return nil, err
+func (c *commandRestore) restoreOutput(ctx context.Context, rstp restoreSourceTarget, rootEntry fs.Entry) (restore.Output, error) {
+	targetpath := rstp.target
+
+	// a file is restored as-is even when its name looks like an archive, unless the mode is set explicitly.
+	m := c.detectRestoreMode(ctx, c.restoreMode, targetpath, rstp.canArchive && rootEntry.IsDir())
+	if rstp.isplaceholder && m != restoreModeLocal {
+		return nil, errors.New("placeholder expansion is only relevant to filesystem output")
 	}
 
-	targetpath := c.restores[0].target
-
-	m := c.detectRestoreMode(ctx, c.restoreMode, targetpath)
 	switch m {
 	case restoreModeLocal:
 		o := &restore.FilesystemOutput{
@@ -314,21 +316,21 @@ func (c *commandRestore) restoreOutput(ctx context.Context, rep repo.Repository)
 	}
 }
 
-func (c *commandRestore) detectRestoreMode(ctx context.Context, m, targetpath string) string {
+func (c *commandRestore) detectRestoreMode(ctx context.Context, m, targetpath string, canArchive bool) string {
 	if m != "auto" {
 		return m
 	}
 
 	switch {
-	case strings.HasSuffix(targetpath, ".zip"):
+	case canArchive && strings.HasSuffix(targetpath, ".zip"):
 		log(ctx).Infof("Restoring to a zip file (%v)...", targetpath)
 		return restoreModeZip
 
-	case strings.HasSuffix(targetpath, ".tar"):
+	case canArchive && strings.HasSuffix(targetpath, ".tar"):
 		log(ctx).Infof("Restoring to an uncompressed tar file (%v)...", targetpath)
 		return restoreModeTar
 
-	case strings.HasSuffix(targetpath, ".tar.gz") || strings.HasSuffix(targetpath, ".tgz"):
+	case canArchive && (strings.HasSuffix(targetpath, ".tar.gz") || strings.HasSuffix(targetpath, ".tgz")):
 		log(ctx).Infof("Restoring to a tar+gzip file (%v)...", targetpath)
 		return restoreModeTgz
 
@@ -369,18 +371,11 @@ func printRestoreStats(ctx context.Context, st *restore.Stats) {
 		maybeSkipped, maybeDeletedDirs, maybeDeletedFiles, maybeDeletedSymlinks, maybeErrors)
 }
 
-func (c *commandRestore) setupPlaceholderExpansion(ctx context.Context, rep repo.Repository, rstp restoreSourceTarget, output restore.Output) (fs.Entry, error) {
+func (c *commandRestore) setupPlaceholderExpansion(ctx context.Context, rep repo.Repository, rstp restoreSourceTarget) (fs.Entry, error) {
 	rootEntry, err := snapshotfs.GetEntryFromPlaceholder(ctx, rep, localfs.PlaceholderFilePath(rstp.source))
 	if err != nil {
 		return nil, errors.Wrapf(err, "unable to get filesystem entry for placeholder %q", rstp.source)
 	}
-
-	fso, ok := output.(*restore.FilesystemOutput)
-	if !ok {
-		return nil, errors.New("placeholder expansion is only relevant to filesystem output")
-	}
-
-	fso.TargetPath = rstp.target
 
 	// restoreShallowAtDepth defaults to 0 when expanding a placeholder.
 	if c.restoreShallowAtDepth == unlimitedDepth {
@@ -406,16 +401,15 @@ func (c *commandRestore) getRestoreProgress() RestoreProgress {
 }
 
 func (c *commandRestore) run(ctx context.Context, rep repo.Repository) error {
-	output, oerr := c.restoreOutput(ctx, rep)
-	if oerr != nil {
-		return errors.Wrap(oerr, "unable to initialize output")
+	if err := c.constructTargetPairs(rep); err != nil {
+		return errors.Wrap(err, "unable to initialize output")
 	}
 
 	for _, rstp := range c.restores {
 		var rootEntry fs.Entry
 
 		if rstp.isplaceholder {
-			re, err := c.setupPlaceholderExpansion(ctx, rep, rstp, output)
+			re, err := c.setupPlaceholderExpansion(ctx, rep, rstp)
 			if err != nil {
 				return errors.Wrap(err, "placeholder can't be reified")
 			}
@@ -433,6 +427,12 @@ func (c *commandRestore) run(ctx context.Context, rep repo.Repository) error {
 			}
 
 			rootEntry = re
+		}
+
+		// create the output only after the source was found, because creating an archive truncates the target.
+		output, err := c.restoreOutput(ctx, rstp, rootEntry)
+		if err != nil {
+			return errors.Wrap(err, "unable to initialize output")
 		}
 
 		restoreProgress := c.getRestoreProgress()
