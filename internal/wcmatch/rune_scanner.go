@@ -1,6 +1,9 @@
 package wcmatch
 
-import "unicode"
+import (
+	"unicode"
+	"unicode/utf8"
+)
 
 type runeScanner struct {
 	pos        int
@@ -52,4 +55,48 @@ func (s *runeScanner) indexOf(ch rune) int {
 	}
 
 	return indexOf(s.text[s.pos:], ch)
+}
+
+// stringScanner reads runes from a string by byte offset, so that matching does not need to convert
+// the text to []rune first. It behaves like runeScanner, but pos is a byte offset and read advances
+// by the width of the current rune.
+type stringScanner struct {
+	pos        int
+	text       string
+	ignoreCase bool
+}
+
+// peek returns the rune at the current position, lowercased if ignoreCase was specified.
+// If outside the bounds of the text, 0 is returned.
+func (s *stringScanner) peek() (ch rune, width int) {
+	if s.pos < 0 || s.pos >= len(s.text) {
+		return 0, 0
+	}
+
+	ch, width = rune(s.text[s.pos]), 1
+	if ch >= utf8.RuneSelf {
+		ch, width = utf8.DecodeRuneInString(s.text[s.pos:])
+	}
+
+	if s.ignoreCase && unicode.IsUpper(ch) {
+		ch = unicode.ToLower(ch)
+	}
+
+	return ch, width
+}
+
+// read performs the same function as peek, but also advances past the rune
+// unless we have already reached the end of the source text.
+func (s *stringScanner) read() rune {
+	c, width := s.peek()
+	if c != 0 {
+		s.pos += width
+	}
+
+	return c
+}
+
+// eos returns true if we have reached the end of the string.
+func (s *stringScanner) eos() bool {
+	return s.pos >= len(s.text)
 }

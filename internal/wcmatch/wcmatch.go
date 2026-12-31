@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/pkg/errors"
 )
@@ -16,6 +17,11 @@ type WildcardMatcher struct {
 	dirOnly bool
 	negated bool
 	options Options
+
+	// requiredPrefix and requiredSubstring are literal parts of the pattern that every matching text
+	// must contain, used to reject most texts without running the full matcher. Empty when unused.
+	requiredPrefix    string
+	requiredSubstring string
 }
 
 // Options defines flags that controls a WildcardMatcher.
@@ -303,13 +309,77 @@ func NewWildcardMatcher(pattern string, options ...Option) (matcher *WildcardMat
 		}
 	}
 
-	return &WildcardMatcher{
+	matcher = &WildcardMatcher{
 		pattern: pattern,
 		tokens:  result,
 		options: *args,
 		dirOnly: dirOnly,
 		negated: negated,
-	}, nil
+	}
+
+	if !args.IgnoreCase {
+		matcher.requiredPrefix, matcher.requiredSubstring = requiredLiterals(result)
+	}
+
+	return matcher, nil
+}
+
+// requiredLiterals returns the literal text a match must start with and the longest other literal
+// run a match must contain. A run of consecutive tokenRune/tokenDirSep tokens always matches the
+// same number of consecutive runes in the text, so its string form must appear in any matching text.
+// Two exceptions end a run: a '/' right after '**', which may match nothing (so "/**/a" matches "/a"),
+// and runes whose match does not imply identical bytes (0, and U+FFFD, which invalid UTF-8 also decodes to).
+// Not used for case-insensitive matchers.
+func requiredLiterals(tokens []token) (prefix, substring string) {
+	var run strings.Builder
+
+	runStart := 0
+
+	endRun := func(next int) {
+		if run.Len() > 0 {
+			if runStart == 0 {
+				prefix = run.String()
+			} else if run.Len() > len(substring) {
+				substring = run.String()
+			}
+		}
+
+		run.Reset()
+
+		runStart = next
+	}
+
+	for i, tok := range tokens {
+		switch tok := tok.(type) {
+		case tokenRune:
+			if tok.Ch == 0 || tok.Ch == utf8.RuneError {
+				endRun(i + 1)
+				continue
+			}
+
+			run.WriteRune(tok.Ch)
+
+		case tokenDirSep:
+			if run.Len() == 0 && i > 0 && isDoubleStar(tokens[i-1]) {
+				endRun(i + 1)
+				continue
+			}
+
+			run.WriteByte('/')
+
+		default:
+			endRun(i + 1)
+		}
+	}
+
+	endRun(len(tokens))
+
+	return prefix, substring
+}
+
+// mayMatch performs a cheap check for the literal parts of the pattern. It returns false only if the text cannot match.
+func (matcher *WildcardMatcher) mayMatch(text string) bool {
+	return strings.HasPrefix(text, matcher.requiredPrefix) && strings.Contains(text, matcher.requiredSubstring)
 }
 
 type matchResult int
@@ -329,16 +399,20 @@ func (matcher *WildcardMatcher) Match(text string, isDir bool) bool {
 		return matcher.negated
 	}
 
-	return (doMatch(matcher.tokens, []rune(text), matcher.options.IgnoreCase) == wcMatch) != matcher.negated
+	if !matcher.mayMatch(text) {
+		return matcher.negated
+	}
+
+	return (doMatch(matcher.tokens, text, matcher.options.IgnoreCase) == wcMatch) != matcher.negated
 }
 
 //nolint:gocognit,gocyclo,cyclop
-func doMatch(tokens []token, text []rune, ignoreCase bool) matchResult {
-	t := runeScanner{0, text, ignoreCase}
+func doMatch(tokens []token, text string, ignoreCase bool) matchResult {
+	t := stringScanner{0, text, ignoreCase}
 
 	var tch rune
 	for pi := 0; pi < len(tokens); pi, _ = pi+1, t.read() {
-		tch = t.peek(0)
+		tch, _ = t.peek()
 
 		if t.eos() && !isStar(tokens[pi]) {
 			// We have reached the end of the text but with pattern still remaining without an '*'. This is not a match.
@@ -365,7 +439,7 @@ func doMatch(tokens []token, text []rune, ignoreCase bool) matchResult {
 		case tokenStar:
 			if pi == len(tokens)-1 {
 				// Trailing ** matches everything. Trailing '*' matches only if there are no more directory separators.
-				if !token.doubleStar && indexOf(text[t.pos:], '/') != -1 {
+				if !token.doubleStar && strings.IndexByte(text[t.pos:], '/') != -1 {
 					return wcNoMatch
 				}
 
@@ -378,12 +452,14 @@ func doMatch(tokens []token, text []rune, ignoreCase bool) matchResult {
 
 			if !token.doubleStar && isDirSep(tokens[pi+1]) {
 				// One asterisk followed by a slash
-				slashIndex := indexOf(text[t.pos:], '/')
+				slashIndex := strings.IndexByte(text[t.pos:], '/')
 				if slashIndex == -1 {
 					return wcNoMatch
 				}
 
-				// Skip all characters up to the upcoming directory sep.
+				// Skip all characters up to the upcoming directory sep. The position is left one byte
+				// before the '/', which is either a single-byte rune or the last byte of a multi-byte one,
+				// so the read() at the end of this iteration advances exactly onto the '/'.
 				t.pos += slashIndex - 1
 
 				break

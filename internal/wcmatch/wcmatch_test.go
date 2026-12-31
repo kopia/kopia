@@ -1,6 +1,7 @@
 package wcmatch
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -365,4 +366,39 @@ func testHelper(t *testing.T, cases []wcCase) {
 			}
 		}
 	}
+}
+
+// FuzzRequiredLiterals verifies that the literal precheck never rejects a text that the full matcher accepts.
+func FuzzRequiredLiterals(f *testing.F) {
+	for _, s := range []struct{ pattern, text string }{
+		{"node_modules", "/a/node_modules"},
+		{"/a/**/b", "/a/b"},
+		{"**/b/c", "/b/c"},
+		{"a/**/*.txt", "/a/x/y.txt"},
+		{"*/b", "/x/b"},
+		{"[a-z]x/y?z", "/bx/yaz"},
+		{"\xff/a", "/\xfe/a"},
+		{"�/a", "/�/a"},
+		{"/ä/**/ö*", "/ä/ö"},
+	} {
+		f.Add(s.pattern, s.text, "")
+		f.Add(s.pattern, s.text, "/base")
+	}
+
+	f.Fuzz(func(t *testing.T, pattern, text, baseDir string) {
+		if strings.ContainsRune(text, 0) {
+			// File names cannot contain NUL, and the matcher does not advance past it.
+			return
+		}
+
+		m, err := NewWildcardMatcher(pattern, BaseDir(baseDir))
+		if err != nil {
+			return
+		}
+
+		if doMatch(m.tokens, text, false) == wcMatch && !m.mayMatch(text) {
+			t.Fatalf("pattern %q (base dir %q) matches %q, but the precheck rejects it (prefix %q, substring %q)",
+				pattern, baseDir, text, m.requiredPrefix, m.requiredSubstring)
+		}
+	})
 }
