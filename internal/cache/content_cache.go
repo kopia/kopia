@@ -17,6 +17,14 @@ import (
 type ContentCache interface {
 	Close(ctx context.Context)
 	GetContent(ctx context.Context, contentID string, blobID blob.ID, offset, length int64, output *gather.WriteBuffer) error
+	// Evict removes any cached entries for the given content and blob. It is
+	// used when cached bytes fail verification by the caller, so that corrupt
+	// data is not served from the cache again after the underlying blob has
+	// been repaired or the content rewritten to a different blob. It reports
+	// whether anything was actually evicted: when it returns false (for
+	// example with the passthrough cache, which stores nothing), retrying
+	// the read would only fetch the same bytes again.
+	Evict(ctx context.Context, contentID string, blobID blob.ID) bool
 	PrefetchBlob(ctx context.Context, blobID blob.ID) error
 	CacheStorage() Storage
 }
@@ -141,6 +149,13 @@ func (c *contentCacheImpl) getContentFromFullOrPartialBlob(ctx context.Context, 
 	c.pc.Put(ctx, ContentIDCacheKey(contentID), output.Bytes())
 
 	return nil
+}
+
+func (c *contentCacheImpl) Evict(ctx context.Context, contentID string, blobID blob.ID) bool {
+	evicted := c.pc.deleteInvalidBlob(ctx, ContentIDCacheKey(contentID))
+	evicted = c.pc.deleteInvalidBlob(ctx, BlobIDCacheKey(blobID)) || evicted
+
+	return evicted
 }
 
 func (c *contentCacheImpl) Close(ctx context.Context) {
