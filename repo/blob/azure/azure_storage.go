@@ -33,6 +33,10 @@ const (
 	timeMapKey = "Kopiamtime" // this must be capital letter followed by lowercase, to comply with AZ tags naming convention.
 )
 
+// errNoBlobList is returned when a successful list response has no list of blobs,
+// which happens when the endpoint is not a blob service, such as a queue or table endpoint.
+var errNoBlobList = errors.New("the list response has no list of blobs, check that the endpoint is an Azure blob storage endpoint")
+
 type azStorage struct {
 	Options
 	blob.DefaultProviderImplementation
@@ -203,6 +207,10 @@ func (az *azStorage) ListBlobs(ctx context.Context, prefix blob.ID, callback fun
 		page, err := pager.NextPage(ctx)
 		if err != nil {
 			return translateError(err)
+		}
+
+		if page.Segment == nil {
+			return errNoBlobList
 		}
 
 		for _, it := range page.Segment.BlobItems {
