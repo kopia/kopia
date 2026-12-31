@@ -26,7 +26,7 @@ const (
 )
 
 type sourceManagerServerInterface interface {
-	runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error
+	runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) (string, error)
 	refreshScheduler(reason string)
 }
 
@@ -72,6 +72,10 @@ type sourceManager struct {
 	lastAttemptedSnapshotTime fs.UTCTimestamp
 	// +checklocks:sourceMutex
 	isReadOnly bool
+	// +checklocks:sourceMutex
+	lastAttemptEndTime time.Time
+	// +checklocks:sourceMutex
+	lastAttemptFailed bool
 
 	progress *upload.CountingUploadProgress
 }
@@ -97,6 +101,39 @@ func (s *sourceManager) Status() *serverapi.SourceStatus {
 	}
 
 	return st
+}
+
+func (s *sourceManager) setLastAttemptResult(succeeded bool) {
+	s.sourceMutex.Lock()
+	defer s.sourceMutex.Unlock()
+
+	s.lastAttemptEndTime = clock.Now()
+	s.lastAttemptFailed = !succeeded
+}
+
+type sourceMetrics struct {
+	state                string
+	paused               bool
+	nextSnapshotTime     *time.Time
+	lastSnapshot         *snapshot.Manifest
+	lastCompleteSnapshot *snapshot.Manifest
+	lastAttemptEndTime   time.Time
+	lastAttemptFailed    bool
+}
+
+func (s *sourceManager) metricsSnapshot() sourceMetrics {
+	s.sourceMutex.RLock()
+	defer s.sourceMutex.RUnlock()
+
+	return sourceMetrics{
+		state:                s.state,
+		paused:               s.paused,
+		nextSnapshotTime:     s.nextSnapshotTime,
+		lastSnapshot:         s.lastSnapshot,
+		lastCompleteSnapshot: s.lastCompleteSnapshot,
+		lastAttemptEndTime:   s.lastAttemptEndTime,
+		lastAttemptFailed:    s.lastAttemptFailed,
+	}
 }
 
 func (s *sourceManager) setStatus(stat string) {
@@ -198,7 +235,12 @@ func (s *sourceManager) runLocal(ctx context.Context) {
 
 			userLog(ctx).Debugw("snapshotting", "source", s.src)
 
-			if err := s.server.runSnapshotTask(ctx, s.src, s.snapshotInternal); err != nil {
+			outcome, err := s.server.runSnapshotTask(ctx, s.src, s.snapshotInternal)
+			if outcome != "" {
+				s.setLastAttemptResult(outcome != outcomeFailed)
+			}
+
+			if err != nil {
 				userLog(ctx).Errorf("snapshot error: %v", err)
 
 				s.backoffBeforeNextSnapshot()

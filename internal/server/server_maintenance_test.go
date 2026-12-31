@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
+	promtestutil "github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/internal/clock"
@@ -80,11 +81,21 @@ func TestServerMaintenance(t *testing.T) {
 
 	defer mm.stop(ctx)
 
+	require.True(t, mm.metricsSnapshot().lastRunEndTime.IsZero())
+
+	successBefore := promtestutil.ToFloat64(maintenanceRunsTotal.WithLabelValues(outcomeSuccess))
+	failedBefore := promtestutil.ToFloat64(maintenanceRunsTotal.WithLabelValues(outcomeFailed))
+
 	// trigger and make sure it runs
 	mm.trigger()
 	require.Eventually(t, func() bool {
 		return ts.runCounter.Load() == 1 && ts.refreshSchedulerCount.Load() == 1
 	}, 3*time.Second, 10*time.Millisecond)
+
+	ms := mm.metricsSnapshot()
+	require.False(t, ms.lastRunEndTime.IsZero())
+	require.False(t, ms.lastRunFailed)
+	require.InDelta(t, successBefore+1, promtestutil.ToFloat64(maintenanceRunsTotal.WithLabelValues(outcomeSuccess)), 0)
 
 	ts.mu.Lock()
 	ts.err = errors.New("some error")
@@ -101,6 +112,9 @@ func TestServerMaintenance(t *testing.T) {
 
 	// after a failure next maintenance time should be deferred by a minute.
 	require.Greater(t, mm.nextMaintenanceTime().Sub(clock.Now()), 50*time.Second)
+
+	require.True(t, mm.metricsSnapshot().lastRunFailed)
+	require.InDelta(t, failedBefore+1, promtestutil.ToFloat64(maintenanceRunsTotal.WithLabelValues(outcomeFailed)), 0)
 }
 
 func TestServerMaintenanceReadOnlyRepoConnection(t *testing.T) {
