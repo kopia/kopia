@@ -190,6 +190,25 @@ func TestEndTimeOverride(t *testing.T) {
 	e.RunAndExpectFailure(t, "snapshot", "create", sharedTestDataDir1, "--end-time", "2000-01-01")
 }
 
+func TestISOTimeOverride(t *testing.T) {
+	t.Parallel()
+
+	runner := testenv.NewInProcRunner(t)
+	e := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, runner)
+	e.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", e.RepoDir)
+
+	var manifest snapshot.Manifest
+
+	testutil.MustParseJSONLines(t, e.RunAndExpectSuccess(t, "snapshot", "create", sharedTestDataDir1, "--json",
+		"--start-time", "2018-01-15T16:59:51", "--end-time", "2018-01-15T12:00:00-05:00"), &manifest)
+
+	require.Equal(t, time.Date(2018, 1, 15, 16, 59, 51, 0, time.UTC), manifest.StartTime.ToTime().UTC())
+	require.Equal(t, time.Date(2018, 1, 15, 17, 0, 0, 0, time.UTC), manifest.EndTime.ToTime().UTC())
+
+	e.RunAndExpectFailure(t, "snapshot", "create", sharedTestDataDir1,
+		"--start-time", "2018-01-15T16:59:51Z", "--end-time", "2018-01-15T17:00:00+01:00")
+}
+
 func TestInvalidTimeOverride(t *testing.T) {
 	t.Parallel()
 
