@@ -295,6 +295,7 @@ func (c *commandSnapshotMigrate) migrateSingleSourceSnapshot(ctx context.Context
 	newm.StartTime = m.StartTime
 	newm.EndTime = m.EndTime
 	newm.Description = m.Description
+	newm.Pins = m.Pins
 
 	if newm.IncompleteReason == "" {
 		if _, err := snapshot.SaveSnapshot(ctx, destRepo, newm); err != nil {

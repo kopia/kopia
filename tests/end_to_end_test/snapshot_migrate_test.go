@@ -105,6 +105,42 @@ func (s *formatSpecificTestSuite) TestSnapshotMigrateWithIgnores(t *testing.T) {
 	require.NotContains(t, lines, "file2.txt")
 }
 
+func (s *formatSpecificTestSuite) TestSnapshotMigratePins(t *testing.T) {
+	t.Parallel()
+
+	runner := testenv.NewInProcRunner(t)
+	e := testenv.NewCLITest(t, s.formatFlags, runner)
+
+	defer e.RunAndExpectSuccess(t, "repo", "disconnect")
+
+	sd := testutil.TempDirectory(t)
+
+	require.NoError(t, os.WriteFile(filepath.Join(sd, "file1.txt"), []byte{1, 2, 3}, 0o666))
+
+	e.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", e.RepoDir)
+	e.RunAndExpectSuccess(t, "snapshot", "create", sd, "--pin=legal-hold", "--pin=audit")
+
+	dstenv := testenv.NewCLITest(t, s.formatFlags, runner)
+	dstenv.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", dstenv.RepoDir)
+	dstenv.RunAndExpectSuccess(t, "policy", "set", "--global", "--keep-latest=1", "--keep-hourly=0", "--keep-daily=0", "--keep-weekly=0", "--keep-monthly=0", "--keep-annual=0")
+	dstenv.RunAndExpectSuccess(t, "snapshot", "migrate", "--source-config", filepath.Join(e.ConfigDir, ".kopia.config"), "--all")
+
+	var manifests []cli.SnapshotManifest
+
+	testutil.MustParseJSONLines(t, dstenv.RunAndExpectSuccess(t, "snapshot", "list", "-a", sd, "--json"), &manifests)
+	require.Len(t, manifests, 1)
+	require.ElementsMatch(t, []string{"legal-hold", "audit"}, manifests[0].Pins)
+
+	// create another snapshot, which must not expire the pinned one.
+	require.NoError(t, os.WriteFile(filepath.Join(sd, "file1.txt"), []byte{4, 5, 6}, 0o666))
+	dstenv.RunAndExpectSuccess(t, "snapshot", "create", sd)
+
+	manifests = nil
+
+	testutil.MustParseJSONLines(t, dstenv.RunAndExpectSuccess(t, "snapshot", "list", "-a", sd, "--json"), &manifests)
+	require.Len(t, manifests, 2)
+}
+
 func writeCompressibleFile(fname string) error {
 	f, err := os.Create(fname)
 	if err != nil {
