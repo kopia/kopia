@@ -69,10 +69,32 @@ func TestEntryRestoresRegularNames(t *testing.T) {
 	}
 	require.NoError(t, out.Init(ctx))
 
-	_, err := Entry(ctx, nil, out, root, Options{Parallel: 1, RestoreDirEntryAtDepth: math.MaxInt32})
+	stats, err := Entry(ctx, nil, out, root, Options{Parallel: 1, RestoreDirEntryAtDepth: math.MaxInt32})
 	require.NoError(t, err)
+
+	require.Equal(t, int32(2), stats.EnqueuedDirCount)
+	require.Equal(t, int32(1), stats.EnqueuedFileCount)
+	require.Equal(t, int64(len("content")), stats.EnqueuedTotalFileSize)
 
 	data, err := os.ReadFile(filepath.Join(targetDir, "sub", "file.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "content", string(data))
+}
+
+func TestEntrySingleFileProgress(t *testing.T) {
+	ctx := context.Background()
+	root := mockfs.NewDirectory().AddFile("file.txt", []byte("content"), 0o644)
+	out := &FilesystemOutput{
+		TargetPath:      filepath.Join(t.TempDir(), "file.txt"),
+		SkipOwners:      true,
+		SkipPermissions: true,
+		SkipTimes:       true,
+	}
+	require.NoError(t, out.Init(ctx))
+
+	stats, err := Entry(ctx, nil, out, root, Options{Parallel: 1, RestoreDirEntryAtDepth: math.MaxInt32})
+	require.NoError(t, err)
+	require.Equal(t, int32(1), stats.EnqueuedFileCount)
+	require.Equal(t, int32(0), stats.EnqueuedDirCount)
+	require.Equal(t, root.Size(), stats.EnqueuedTotalFileSize)
 }

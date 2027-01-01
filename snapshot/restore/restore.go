@@ -74,6 +74,21 @@ type statsInternal struct {
 	IgnoredErrorCount    atomic.Int32
 }
 
+func (s *statsInternal) recordEnqueued(e fs.Entry) {
+	if e.IsDir() {
+		s.EnqueuedDirCount.Add(1)
+		return
+	}
+
+	if isSymlink(e) {
+		s.EnqueuedSymlinkCount.Add(1)
+	} else {
+		s.EnqueuedFileCount.Add(1)
+	}
+
+	s.EnqueuedTotalFileSize.Add(e.Size())
+}
+
 func (s *statsInternal) clone() Stats {
 	return Stats{
 		RestoredTotalFileSize: s.RestoredTotalFileSize.Load(),
@@ -133,6 +148,7 @@ func Entry(ctx context.Context, rep repo.Repository, output Output, rootEntry fs
 	// Control the depth of a restore. Default (options.MaxDepth = 0) is to restore to full depth.
 	currentdepth := int32(0)
 
+	c.stats.recordEnqueued(rootEntry)
 	c.q.EnqueueFront(ctx, func() error {
 		return errors.Wrap(c.copyEntry(ctx, rootEntry, "", currentdepth, options.RestoreDirEntryAtDepth, func() error { return nil }), "error copying")
 	})
@@ -413,21 +429,14 @@ func (c *copier) copyDirectoryContent(ctx context.Context, d fs.Directory, targe
 	onItemCompletion := parallelwork.OnNthCompletion(len(entries), onCompletion)
 
 	for _, e := range entries {
+		c.stats.recordEnqueued(e)
+
 		if e.IsDir() {
-			c.stats.EnqueuedDirCount.Add(1)
 			// enqueue directories first, so that we quickly determine the total number and size of items.
 			c.q.EnqueueFront(ctx, func() error {
 				return c.copyEntry(ctx, e, path.Join(targetPath, e.Name()), currentdepth, maxdepth, onItemCompletion)
 			})
 		} else {
-			if isSymlink(e) {
-				c.stats.EnqueuedSymlinkCount.Add(1)
-			} else {
-				c.stats.EnqueuedFileCount.Add(1)
-			}
-
-			c.stats.EnqueuedTotalFileSize.Add(e.Size())
-
 			c.q.EnqueueBack(ctx, func() error {
 				return c.copyEntry(ctx, e, path.Join(targetPath, e.Name()), currentdepth, maxdepth, onItemCompletion)
 			})
