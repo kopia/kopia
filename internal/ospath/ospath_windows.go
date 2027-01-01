@@ -13,6 +13,7 @@ func init() {
 // SafeLongFilename prefixes the given filename with \\?\ on Windows when the
 // filename length approximates MAX_PATH characters, which is required to be
 // able to use some low-level Windows APIs.
+// In UNC paths (\\server\share\...) the leading \\ is replaced with \\?\UNC\.
 // Because long file names have certain limitations:
 // - we must replace forward slashes with backslashes.
 // - dummy path element (\.\) must be removed.
@@ -25,7 +26,7 @@ func SafeLongFilename(fname string) string {
 	const maxPathLength = 240
 
 	if len(fname) < maxPathLength ||
-		fname[:4] == `\\?\` || !IsAbs(fname) {
+		fname[:4] == `\\?\` || fname[:4] == `\\.\` || !IsAbs(fname) {
 		return fname
 	}
 
@@ -38,6 +39,10 @@ func SafeLongFilename(fname string) string {
 		}
 
 		fixed = fixed2
+	}
+
+	if uncPath, ok := strings.CutPrefix(fixed, `\\`); ok {
+		return `\\?\UNC\` + uncPath
 	}
 
 	return `\\?\` + fixed

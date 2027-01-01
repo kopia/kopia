@@ -29,6 +29,15 @@ func TestSafeLongFilename_Windows(t *testing.T) {
 		{"C:\\" + veryLongSegment + "\\./foo", "\\\\?\\C:\\" + veryLongSegment + "\\foo"},
 		{"\\\\?\\C:\\" + veryLongSegment + "\\foo", "\\\\?\\C:\\" + veryLongSegment + "\\foo"},
 
+		// long UNC paths
+		{"\\\\server\\share\\" + veryLongSegment + "\\foo", "\\\\?\\UNC\\server\\share\\" + veryLongSegment + "\\foo"},
+		{"\\\\server\\share\\" + veryLongSegment + "/foo/./bar", "\\\\?\\UNC\\server\\share\\" + veryLongSegment + "\\foo\\bar"},
+		{"//server/share/" + veryLongSegment + "/foo", "\\\\?\\UNC\\server\\share\\" + veryLongSegment + "\\foo"},
+		{"\\\\?\\UNC\\server\\share\\" + veryLongSegment + "\\foo", "\\\\?\\UNC\\server\\share\\" + veryLongSegment + "\\foo"},
+
+		// device paths
+		{"\\\\.\\C:\\" + veryLongSegment + "\\foo", "\\\\.\\C:\\" + veryLongSegment + "\\foo"},
+
 		// relative
 		{veryLongSegment + "\\foo", veryLongSegment + "\\foo"},
 		{"./" + veryLongSegment + "\\foo", "./" + veryLongSegment + "\\foo"},
