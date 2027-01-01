@@ -3,6 +3,7 @@ package retry
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pkg/errors"
@@ -72,4 +73,21 @@ func TestRetryContextCancel(t *testing.T) {
 	require.ErrorIs(t, context.Canceled, WithExponentialBackoffNoValue(canceledctx, "canceled", func() error {
 		return errRetriable
 	}, isRetriable))
+}
+
+func TestRetryBackoffDeadline(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(testlogging.Context(t), time.Second)
+		defer cancel()
+
+		start := time.Now() //nolint:forbidigo // Measure synctest's virtual time.
+		err := PeriodicallyNoValue(ctx, time.Minute, 2, "deadline during backoff", func() error {
+			return errRetriable
+		}, isRetriable)
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, time.Second, time.Since(start)) //nolint:forbidigo // Measure synctest's virtual time.
+	})
 }

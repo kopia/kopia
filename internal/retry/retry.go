@@ -7,6 +7,7 @@ import (
 
 	"github.com/pkg/errors"
 
+	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/repo/logging"
 )
 
@@ -83,7 +84,12 @@ func internalRetry[T any](ctx context.Context, desc string, attempt func() (T, e
 		}
 
 		log(ctx).Debugf("got error %v when %v (#%v), sleeping for %v before retrying", err, desc, i, sleepAmount)
-		time.Sleep(sleepAmount)
+
+		if !clock.SleepInterruptibly(ctx, sleepAmount) {
+			//nolint:wrapcheck
+			return defaultT, ctx.Err()
+		}
+
 		sleepAmount = min(time.Duration(float64(sleepAmount)*factor), maxSleep)
 	}
 
