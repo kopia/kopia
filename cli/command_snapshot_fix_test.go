@@ -195,6 +195,27 @@ func TestSnapshotFix(t *testing.T) {
 			wantFailVerify:     true,
 		},
 		{
+			// enough workers to process every entry outside of the main goroutine
+			name: "FixInvalidFiles_MissingShortContentFileFailParallel",
+			modifyRepoAfterSnapshot: func(env *testenv.CLITest, man *snapshot.Manifest, fileMap map[string]*snapshot.DirEntry) {
+				forgetContents(t, env,
+					fileMap["small-file1"].ObjectID.String())
+			},
+			initiallyCorrupted: true,
+			flags:              []string{"invalid-files", "--invalid-file-handling=fail", "--parallel=32"},
+			wantFixFail:        true,
+		},
+		{
+			name: "FixInvalidFiles_MissingShortContentDirFailParallel",
+			modifyRepoAfterSnapshot: func(env *testenv.CLITest, man *snapshot.Manifest, fileMap map[string]*snapshot.DirEntry) {
+				forgetContents(t, env,
+					fileMap["dir1"].ObjectID.String())
+			},
+			initiallyCorrupted: true,
+			flags:              []string{"invalid-files", "--invalid-directory-handling=fail", "--parallel=32"},
+			wantFixFail:        true,
+		},
+		{
 			name: "FixInvalidFiles_MissingShortContentDir",
 			modifyRepoAfterSnapshot: func(env *testenv.CLITest, man *snapshot.Manifest, fileMap map[string]*snapshot.DirEntry) {
 				forgetContents(t, env,

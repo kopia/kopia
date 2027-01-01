@@ -191,6 +191,10 @@ func (rw *DirRewriter) processDirectoryEntries(ctx context.Context, parentPath s
 	// now wait for all asynchronous work to complete and add resulting entries to
 	// the builder
 	for _, req := range wg.Wait() {
+		if req.err != nil {
+			return nil, errors.Wrap(req.err, req.input.Name)
+		}
+
 		if req.result != nil {
 			builder.AddEntry(req.result)
 		}
