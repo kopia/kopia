@@ -24,6 +24,7 @@ import (
 const (
 	maxSnapshotDescriptionLength = 1024
 	timeFormat                   = "2006-01-02 15:04:05 MST"
+	snapshotTimeHelp             = " Use RFC 3339 (e.g. 2018-01-15T16:59:51Z), the same format without a zone (UTC), or " + timeFormat + "."
 )
 
 type commandSnapshotCreate struct {
@@ -68,8 +69,8 @@ func (c *commandSnapshotCreate) setup(svc appServices, parent commandParent) {
 	cmd.Flag("fail-fast", "Fail fast when creating snapshot.").Envar(svc.EnvName("KOPIA_SNAPSHOT_FAIL_FAST")).BoolVar(&c.snapshotCreateFailFast)
 	cmd.Flag("force-hash", "Force hashing of source files for a given percentage of files [0.0 .. 100.0]").Default("0").Float64Var(&c.snapshotCreateForceHash)
 	cmd.Flag("parallel", "Upload N files in parallel").PlaceHolder("N").Default("0").UintVar(&c.snapshotCreateParallelUploads)
-	cmd.Flag("start-time", "Override snapshot start timestamp.").StringVar(&c.snapshotCreateStartTime)
-	cmd.Flag("end-time", "Override snapshot end timestamp.").StringVar(&c.snapshotCreateEndTime)
+	cmd.Flag("start-time", "Override snapshot start timestamp."+snapshotTimeHelp).StringVar(&c.snapshotCreateStartTime)
+	cmd.Flag("end-time", "Override snapshot end timestamp."+snapshotTimeHelp).StringVar(&c.snapshotCreateEndTime)
 	cmd.Flag("force-enable-actions", "Enable snapshot actions even if globally disabled on this client").Hidden().BoolVar(&c.snapshotCreateForceEnableActions)
 	cmd.Flag("force-disable-actions", "Disable snapshot actions even if globally enabled on this client").Hidden().BoolVar(&c.snapshotCreateForceDisableActions)
 	cmd.Flag("stdin-file", "File path to be used for stdin data snapshot.").StringVar(&c.snapshotCreateStdinFileName)
@@ -275,6 +276,14 @@ func (c *commandSnapshotCreate) setupUploader(rep repo.RepositoryWriter) *upload
 func parseTimestamp(timestamp string) (time.Time, error) {
 	if timestamp == "" {
 		return time.Time{}, nil
+	}
+
+	if t, err := time.Parse(time.RFC3339, timestamp); err == nil {
+		return t, nil
+	}
+
+	if t, err := time.Parse("2006-01-02T15:04:05", timestamp); err == nil {
+		return t, nil
 	}
 
 	//nolint:wrapcheck
