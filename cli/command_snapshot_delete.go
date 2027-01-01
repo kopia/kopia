@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alecthomas/kingpin/v2"
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/repo"
@@ -25,7 +26,17 @@ func (c *commandSnapshotDelete) setup(svc appServices, parent commandParent) {
 	cmd.Flag("delete", "Confirm deletion").BoolVar(&c.snapshotDeleteConfirm)
 	// hidden flag for backwards compatibility
 	cmd.Flag("unsafe-ignore-source", "Alias for --delete").Hidden().BoolVar(&c.snapshotDeleteConfirm)
-	cmd.Action(svc.repositoryWriterActionWithMaintenance(c.run))
+
+	preview := svc.repositoryWriterAction(c.run)
+	deleteConfirmed := svc.repositoryWriterActionWithMaintenance(c.run)
+
+	cmd.Action(func(kpc *kingpin.ParseContext) error {
+		if c.snapshotDeleteConfirm {
+			return deleteConfirmed(kpc)
+		}
+
+		return preview(kpc)
+	})
 }
 
 func (c *commandSnapshotDelete) run(ctx context.Context, rep repo.RepositoryWriter) error {

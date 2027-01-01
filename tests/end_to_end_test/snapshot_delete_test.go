@@ -285,3 +285,23 @@ func TestDeleteAllSnapshotsForSource(t *testing.T) {
 	e.RunAndExpectSuccess(t, "snapshot", "delete", "--all-snapshots-for-source", sharedTestDataDir1, "--delete")
 	e.RunAndVerifyOutputLineCount(t, 0, "snapshot", "list", "-l")
 }
+
+func TestSnapshotDeletePreviewSkipsMaintenance(t *testing.T) {
+	t.Parallel()
+
+	e := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, testenv.NewInProcRunner(t))
+
+	e.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", e.RepoDir)
+	defer e.RunAndExpectSuccess(t, "repo", "disconnect")
+
+	e.RunAndExpectSuccess(t, "snapshot", "create", sharedTestDataDir1)
+	e.RunAndExpectSuccess(t, "maintenance", "set", "--pause-full=0s")
+
+	_, stderr := e.RunAndExpectSuccessWithErrOut(t, "snapshot", "delete", "--all-snapshots-for-source", sharedTestDataDir1)
+	preview := strings.Join(stderr, "\n")
+	require.Contains(t, preview, "Would delete snapshot")
+	require.NotContains(t, preview, "Running full maintenance")
+
+	_, stderr = e.RunAndExpectSuccessWithErrOut(t, "snapshot", "delete", "--all-snapshots-for-source", sharedTestDataDir1, "--delete")
+	require.Contains(t, strings.Join(stderr, "\n"), "Running full maintenance")
+}
