@@ -32,7 +32,7 @@ func (c *commandIndexRecover) setup(svc appServices, parent commandParent) {
 	cmd.Flag("blobs", "Names of pack blobs to recover from (default=all packs)").StringsVar(&c.blobIDs)
 	cmd.Flag("parallel", "Recover parallelism").Default("1").UintVar(&c.parallel)
 	cmd.Flag("ignore-errors", "Ignore errors when recovering").BoolVar(&c.ignoreErrors)
-	cmd.Flag("delete-indexes", "Delete all indexes before recovering").BoolVar(&c.deleteIndexes)
+	cmd.Flag("delete-indexes", "Delete old legacy indexes after recovering").BoolVar(&c.deleteIndexes)
 	cmd.Flag("commit", "Commit recovered content").BoolVar(&c.commit)
 	cmd.Action(svc.directRepositoryWriteAction(c.run))
 
@@ -60,21 +60,69 @@ func (c *commandIndexRecover) run(ctx context.Context, rep repo.DirectRepository
 		}
 	}()
 
+	var oldIndexBlobs []blob.ID
+
 	if c.deleteIndexes {
-		if err := rep.BlobReader().ListBlobs(ctx, indexblob.V0IndexBlobPrefix, func(bm blob.Metadata) error {
-			if c.commit {
-				log(ctx).Infof("deleting old index blob: %v", bm.BlobID)
-				return errors.Wrap(rep.BlobStorage().DeleteBlob(ctx, bm.BlobID), "error deleting index blob")
-			}
+		var err error
 
-			log(ctx).Infof("would delete old index: %v (pass --commit to approve)", bm.BlobID)
-
-			return nil
-		}); err != nil {
-			return errors.Wrap(err, "error deleting old indexes")
+		oldIndexBlobs, err = c.listOldIndexes(ctx, rep)
+		if err != nil {
+			return err
 		}
 	}
 
+	if err := c.recoverIndexes(ctx, rep, &processedBlobCount, &recoveredContentCount); err != nil {
+		return err
+	}
+
+	if c.deleteIndexes && c.commit && len(oldIndexBlobs) > 0 {
+		if recoveredContentCount.Load() == 0 {
+			log(ctx).Info("Not deleting old index blobs because no contents were recovered.")
+			return nil
+		}
+
+		return c.deleteOldIndexes(ctx, rep, oldIndexBlobs)
+	}
+
+	return nil
+}
+
+func (c *commandIndexRecover) listOldIndexes(ctx context.Context, rep repo.DirectRepositoryWriter) ([]blob.ID, error) {
+	var oldIndexBlobs []blob.ID
+
+	err := rep.BlobReader().ListBlobs(ctx, indexblob.V0IndexBlobPrefix, func(bm blob.Metadata) error {
+		if c.commit {
+			oldIndexBlobs = append(oldIndexBlobs, bm.BlobID)
+		} else {
+			log(ctx).Infof("would delete old index: %v (pass --commit to approve)", bm.BlobID)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, errors.Wrap(err, "error listing old indexes")
+	}
+
+	return oldIndexBlobs, nil
+}
+
+func (c *commandIndexRecover) deleteOldIndexes(ctx context.Context, rep repo.DirectRepositoryWriter, oldIndexBlobs []blob.ID) error {
+	if err := rep.Flush(ctx); err != nil {
+		return errors.Wrap(err, "error flushing recovered indexes before deleting old indexes")
+	}
+
+	for _, id := range oldIndexBlobs {
+		log(ctx).Infof("deleting old index blob: %v", id)
+
+		if err := rep.BlobStorage().DeleteBlob(ctx, id); err != nil {
+			return errors.Wrap(err, "error deleting index blob")
+		}
+	}
+
+	return nil
+}
+
+func (c *commandIndexRecover) recoverIndexes(ctx context.Context, rep repo.DirectRepositoryWriter, processedBlobCount, recoveredContentCount *atomic.Int32) error {
 	if len(c.blobIDs) == 0 {
 		var prefixes []blob.ID
 
@@ -86,11 +134,11 @@ func (c *commandIndexRecover) run(ctx context.Context, rep repo.DirectRepository
 			prefixes = content.PackBlobIDPrefixes
 		}
 
-		return c.recoverIndexesFromAllPacks(ctx, rep, prefixes, &processedBlobCount, &recoveredContentCount)
+		return c.recoverIndexesFromAllPacks(ctx, rep, prefixes, processedBlobCount, recoveredContentCount)
 	}
 
 	for _, packFile := range c.blobIDs {
-		if err := c.recoverIndexFromSinglePackFile(ctx, rep, blob.ID(packFile), 0, &processedBlobCount, &recoveredContentCount); err != nil && !c.ignoreErrors {
+		if err := c.recoverIndexFromSinglePackFile(ctx, rep, blob.ID(packFile), 0, processedBlobCount, recoveredContentCount); err != nil && !c.ignoreErrors {
 			return errors.Wrapf(err, "error recovering index from %v", packFile)
 		}
 	}
@@ -131,8 +179,12 @@ func (c *commandIndexRecover) recoverIndexesFromAllPacks(ctx context.Context, re
 
 		for _, prefix := range prefixes {
 			if err := rep.BlobStorage().ListBlobs(ctx, prefix, func(bm blob.Metadata) error {
-				blobCh <- bm
-				return nil
+				select {
+				case blobCh <- bm:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
 			}); err != nil {
 				return errors.Wrapf(err, "error listing blobs with prefix %q", prefix)
 			}
